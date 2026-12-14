@@ -1,0 +1,143 @@
+name: Build Rewrite+ (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target platform (Chinese adapter is iOS only)
+        type: choice
+        options: [ios, macos, android, all]
+        default: ios
+      upload_candidate:
+        description: Save unsigned builds and verification files as Actions artifacts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-candidate-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.target }} engine probe
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ios
+            runner: macos-15
+          - target: macos
+            runner: macos-15
+          - target: android
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+      RUSTFLAGS: -A static_mut_refs
+      BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout build recipes only
+        if: inputs.target == 'all' || inputs.target == matrix.target
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python used by evidence scripts
+        if: inputs.target == 'all' || inputs.target == matrix.target
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch and verify pinned engine source
+        if: inputs.target == 'all' || inputs.target == matrix.target
+        run: python3 scripts/ci/fetch_engine.py --dest "$RUNNER_TEMP/siglus-candidate"
+
+      - name: Install open fonts and apply the Chinese adapter on iOS
+        if: inputs.target == 'all' || inputs.target == matrix.target
+        run: |
+          args=()
+          if [[ "$BUILD_TARGET" != ios ]]; then args+=(--fonts-only); fi
+          python3 scripts/ci/apply_ios.py "$RUNNER_TEMP/siglus-candidate" "${args[@]}"
+
+      - name: Setup JDK for Android
+        if: (inputs.target == 'all' || inputs.target == matrix.target) && matrix.target == 'android'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install declared tools and targets
+        if: inputs.target == 'all' || inputs.target == matrix.target
+        run: bash scripts/ci/setup.sh "$BUILD_TARGET"
+
+      - name: Compile, link, verify and package unsigned probe
+        if: inputs.target == 'all' || inputs.target == matrix.target
+        run: bash scripts/ci/build.sh "$BUILD_TARGET" "$RUNNER_TEMP/siglus-candidate" "$GITHUB_WORKSPACE/ci-out"
+
+      - name: Record actual build result
+        if: always() && (inputs.target == 'all' || inputs.target == matrix.target)
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: python3 scripts/ci/record_result.py "$BUILD_TARGET" "$JOB_STATUS" ci-out
+
+      - name: Upload explicitly requested engine candidate
+        if: success() && inputs.upload_candidate && (inputs.target == 'all' || inputs.target == matrix.target)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: RewritePLUS-${{ matrix.target }}-${{ github.run_id }}
+          path: ci-out/
+          if-no-files-found: error
+          retention-days: 7
+
+  resource-checker:
+    name: Build local resource checker for Windows
+    if: inputs.target == 'ios' || inputs.target == 'all'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -A static_mut_refs
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Compile the offline checker with the same source and fonts
+        shell: bash
+        run: |
+          set -euo pipefail
+          workspace="$(cygpath -u "$GITHUB_WORKSPACE")"
+          source_dir="$(cygpath -u "$RUNNER_TEMP")/checker"
+          python scripts/ci/fetch_engine.py --dest "$source_dir"
+          python scripts/ci/apply_ios.py "$source_dir"
+          cp scripts/ci/check_resources.rs "$source_dir/crates/siglus_scene_vm/src/bin/check_resources.rs"
+          cd "$source_dir"
+          toolchain="$(python -c 'import json; print(json.load(open("SOURCE_ID.json"))["rust_toolchain"])')"
+          rustup toolchain install "$toolchain" --profile minimal
+          cargo "+$toolchain" build --locked -p siglus_scene_vm --bin check_resources
+          mkdir -p "$workspace/checker-out"
+          cp target/debug/check_resources.exe LICENSE-MPL-2.0 Noto-OFL.txt SOURCE_ID.json IOS_ADAPTER.json "$workspace/checker-out/"
+          cp "$workspace/patches/ios-chinese-resources.patch" "$workspace/scripts/ci/check_resources.rs" "$workspace/docs/CANDIDATE_NOTICE.txt" "$workspace/checker-out/"
+          cd "$workspace/checker-out"
+          sha256sum * > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success() && inputs.upload_candidate
+        with:
+          name: local-checker-${{ github.run_id }}
+          path: checker-out/
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,2316 @@
+diff --git a/crates/siglus_scene_vm/include/siglus.h b/crates/siglus_scene_vm/include/siglus.h
+index 8854352..33494b4 100644
+--- a/crates/siglus_scene_vm/include/siglus.h
++++ b/crates/siglus_scene_vm/include/siglus.h
+@@ -29,6 +29,13 @@ void *siglus_ios_create(
+     uint32_t surface_height,
+     double native_scale_factor,
+     const char *game_root_utf8);
++void *siglus_ios_create_localized(
++    void *ui_view,
++    uint32_t surface_width,
++    uint32_t surface_height,
++    double native_scale_factor,
++    const char *game_root_utf8,
++    const char *language_utf8);
+ void siglus_ios_resize_viewport(
+     void *handle,
+     uint32_t surface_width,
+@@ -45,7 +52,8 @@ void siglus_ios_set_native_messagebox_callback(
+ void siglus_ios_submit_messagebox_result(void *handle, uint64_t request_id, int64_t value);
+ int32_t siglus_ios_step(void *handle, uint32_t dt_ms);
+ void siglus_ios_resize(void *handle, uint32_t surface_width, uint32_t surface_height);
+-void siglus_ios_touch(void *handle, int32_t phase, double x_points, double y_points);
++// Logical game pixels. Phase 3 cancels the contact without a click.
++void siglus_ios_touch(void *handle, int32_t phase, double game_x, double game_y);
+ void siglus_ios_text_input(void *handle, const char *text_utf8);
+ void siglus_ios_ime_preedit(void *handle, const char *text_utf8, int32_t cursor_start, int32_t cursor_end);
+ void siglus_ios_key_down(void *handle, int32_t key_code);
+diff --git a/crates/siglus_scene_vm/src/assets/mod.rs b/crates/siglus_scene_vm/src/assets/mod.rs
+index 2c73a4a..462b44b 100644
+--- a/crates/siglus_scene_vm/src/assets/mod.rs
++++ b/crates/siglus_scene_vm/src/assets/mod.rs
+@@ -32,7 +32,7 @@ pub fn load_image_any(path: &Path, g00_frame_index: usize) -> Result<RgbaImage>
+         .to_ascii_lowercase();
+ 
+     match ext.as_str() {
+-        "g00" => {
++        "g00" | "g01" => {
+             let bytes = crate::resource::read_file_bytes(path)
+                 .with_context(|| format!("read {:?}", path))?;
+             let decoded =
+diff --git a/crates/siglus_scene_vm/src/audio/engine.rs b/crates/siglus_scene_vm/src/audio/engine.rs
+index 52f672a..b34aaab 100644
+--- a/crates/siglus_scene_vm/src/audio/engine.rs
++++ b/crates/siglus_scene_vm/src/audio/engine.rs
+@@ -412,6 +412,7 @@ impl BgmPlayerSlot {
+ 
+ pub struct BgmEngine {
+     project_dir: PathBuf,
++    language: crate::resource::ResourceLanguage,
+     current_append_dir: String,
+     game_volume_raw: u8,
+     system_volume_raw: u8,
+@@ -459,8 +460,16 @@ impl Drop for BgmEngine {
+ 
+ impl BgmEngine {
+     pub fn new(project_dir: PathBuf) -> Self {
++        Self::new_with_language(project_dir, crate::resource::ResourceLanguage::Original)
++    }
++
++    pub fn new_with_language(
++        project_dir: PathBuf,
++        language: crate::resource::ResourceLanguage,
++    ) -> Self {
+         Self {
+             project_dir,
++            language,
+             current_append_dir: String::new(),
+             game_volume_raw: 255,
+             system_volume_raw: 255,
+@@ -614,7 +623,7 @@ impl BgmEngine {
+     }
+ 
+     fn lookup_gameexe_bgm_entry(&self, regist_name: &str) -> Option<BgmScriptEntry> {
+-        let cfg = load_gameexe_config(&self.project_dir)?;
++        let cfg = load_gameexe_config(&self.project_dir, self.language)?;
+         let target = normalize_regist_name(regist_name);
+         let cnt = cfg.indexed_count("BGM");
+         for i in 0..cnt {
+@@ -1206,8 +1215,14 @@ fn find_gameexe_path(project_dir: &Path) -> Option<PathBuf> {
+     None
+ }
+ 
+-fn load_gameexe_config(project_dir: &Path) -> Option<GameexeConfig> {
+-    let path = find_gameexe_path(project_dir)?;
++fn load_gameexe_config(
++    project_dir: &Path,
++    language: crate::resource::ResourceLanguage,
++) -> Option<GameexeConfig> {
++    let path = match language {
++        crate::resource::ResourceLanguage::Original => find_gameexe_path(project_dir)?,
++        _ => crate::resource::find_initial_gameexe_path_for_language(project_dir, language).ok()?,
++    };
+     let raw = crate::resource::read_file_bytes(&path).ok()?;
+     if path
+         .extension()
+diff --git a/crates/siglus_scene_vm/src/host.rs b/crates/siglus_scene_vm/src/host.rs
+index bde3696..3454de0 100644
+--- a/crates/siglus_scene_vm/src/host.rs
++++ b/crates/siglus_scene_vm/src/host.rs
+@@ -18,6 +18,7 @@ use siglus_assets::gameexe::{GameexeConfig, GameexeDecodeOptions, decode_gameexe
+ use siglus_assets::scene_pck::{ScenePck, ScenePckDecodeOptions};
+ 
+ use crate::render::Renderer;
++use crate::resource::ResourceLanguage;
+ use crate::runtime::forms::syscom as syscom_form;
+ use crate::runtime::globals::{
+     SyscomPendingProc, SyscomPendingProcKind, SystemMessageBoxButton, SystemMessageBoxModalState,
+@@ -58,6 +59,7 @@ macro_rules! switch_startup_marker {
+ #[derive(Debug, Clone)]
+ pub struct SiglusHostConfig {
+     pub project_dir: PathBuf,
++    pub resource_language: ResourceLanguage,
+     pub scene_name: Option<String>,
+     pub scene_id: Option<usize>,
+     pub width: Option<u32>,
+@@ -68,6 +70,7 @@ impl SiglusHostConfig {
+     pub fn new(project_dir: PathBuf) -> Self {
+         Self {
+             project_dir,
++            resource_language: ResourceLanguage::Original,
+             scene_name: None,
+             scene_id: None,
+             width: None,
+@@ -210,8 +213,8 @@ pub struct SiglusHost {
+     network_mount:Option<game_network::fs::Mount>,
+ }
+ 
+-fn find_scene_pck_for_host(project_dir: &Path) -> Result<PathBuf> {
+-    crate::resource::find_scene_pck_path(project_dir)
++fn find_scene_pck_for_host(project_dir: &Path, language: ResourceLanguage) -> Result<PathBuf> {
++    crate::resource::find_scene_pck_path_for_language(project_dir, language)
+ }
+ 
+ fn load_key_toml_config(
+@@ -475,6 +478,12 @@ impl SiglusHost {
+         self.script_needs_pump = true;
+     }
+ 
++    #[cfg(target_os = "ios")]
++    pub(crate) fn cancel_touch(&mut self) {
++        self.vm.ctx.cancel_touch();
++        self.script_needs_pump = true;
++    }
++
+     pub fn touch(&mut self, phase: i32, x: f64, y: f64) {
+         self.mouse_move(x, y);
+         match phase {
+@@ -636,7 +645,7 @@ impl SiglusHost {
+     }
+ 
+     fn resolve_initial_size(config: &SiglusHostConfig) -> (u32, u32) {
+-        let cfg_size = Self::try_load_gameexe(&config.project_dir)
++        let cfg_size = Self::try_load_gameexe(&config.project_dir, config.resource_language)
+             .as_ref()
+             .and_then(Self::gameexe_screen_size)
+             .unwrap_or((1280, 720));
+@@ -670,7 +679,7 @@ impl SiglusHost {
+     }
+ 
+     fn resolve_boot_config(config: &SiglusHostConfig) -> BootConfig {
+-        let cfg = Self::try_load_gameexe(&config.project_dir);
++        let cfg = Self::try_load_gameexe(&config.project_dir, config.resource_language);
+         let (default_start, default_start_z) = cfg
+             .as_ref()
+             .and_then(|cfg| Self::gameexe_scene_entry(cfg, "START_SCENE"))
+@@ -689,8 +698,9 @@ impl SiglusHost {
+         }
+     }
+ 
+-    fn try_load_gameexe(project_dir: &Path) -> Option<GameexeConfig> {
+-        let path = crate::resource::find_initial_gameexe_path(project_dir).ok()?;
++    fn try_load_gameexe(project_dir: &Path, language: ResourceLanguage) -> Option<GameexeConfig> {
++        let path =
++            crate::resource::find_initial_gameexe_path_for_language(project_dir, language).ok()?;
+         let raw = crate::resource::read_file_bytes(&path).ok()?;
+         if path
+             .extension()
+@@ -712,7 +722,7 @@ impl SiglusHost {
+     ) -> Result<SceneVm<'static>> {
+         let project_dir = config.project_dir.clone();
+         switch_startup_marker!(b"siglus_switch: vm scene-pck-path begin\n\0");
+-        let scene_pck_path = find_scene_pck_for_host(&project_dir)?;
++        let scene_pck_path = find_scene_pck_for_host(&project_dir, config.resource_language)?;
+         switch_startup_marker!(b"siglus_switch: vm scene-pck-path complete\n\0");
+         let opt = load_scene_pck_decode_options(&project_dir)?;
+         switch_startup_marker!(b"siglus_switch: vm scene-pck-open begin\n\0");
+@@ -754,8 +764,14 @@ impl SiglusHost {
+         };
+         stream.jump_to_z_label(start_z.max(0) as usize)?;
+         switch_startup_marker!(b"siglus_switch: vm command-context begin\n\0");
+-        let mut ctx = CommandContext::new(project_dir);
++        let mut ctx =
++            CommandContext::new_with_resource_language(project_dir, config.resource_language);
+         switch_startup_marker!(b"siglus_switch: vm command-context complete\n\0");
++        if config.resource_language == ResourceLanguage::SimplifiedChinese
++            && ctx.tables.gameexe.is_none()
++        {
++            anyhow::bail!("Gameexe.chs could not be decoded");
++        }
+         let active_append = ctx.globals.append_dir.clone();
+         switch_startup_marker!(b"siglus_switch: vm scene-metadata begin\n\0");
+         ctx.install_scene_metadata(&active_append, &pck)?;
+diff --git a/crates/siglus_scene_vm/src/image_manager.rs b/crates/siglus_scene_vm/src/image_manager.rs
+index 6280033..8b3989e 100644
+--- a/crates/siglus_scene_vm/src/image_manager.rs
++++ b/crates/siglus_scene_vm/src/image_manager.rs
+@@ -250,6 +250,7 @@ pub(crate) fn g00_composite_component_names(raw: &str) -> Option<Vec<String>> {
+ #[derive(Debug)]
+ pub struct ImageManager {
+     project_dir: PathBuf,
++    language: crate::resource::ResourceLanguage,
+     current_append_dir: String,
+     key_to_id: HashMap<ImageSourceKey, WeakImageHandle>,
+     /// Original Tona3 keeps one C_d3d_album per resolved G00 resource.  Keep
+@@ -409,8 +410,16 @@ impl ImageManager {
+     }
+ 
+     pub fn new(project_dir: PathBuf) -> Self {
++        Self::new_with_language(project_dir, crate::resource::ResourceLanguage::Original)
++    }
++
++    pub fn new_with_language(
++        project_dir: PathBuf,
++        language: crate::resource::ResourceLanguage,
++    ) -> Self {
+         Self {
+             project_dir,
++            language,
+             current_append_dir: String::new(),
+             key_to_id: HashMap::new(),
+             g00_album_to_ids: HashMap::new(),
+@@ -559,8 +568,9 @@ impl ImageManager {
+     ///
+     /// BG is not animated in our current bring-up, so frame index is always 0.
+     pub fn load_bg(&mut self, name: &str) -> Result<ImageHandle> {
+-        let (path, _ty) = crate::resource::find_bg_image_with_append_dir(
++        let (path, _ty) = crate::resource::find_bg_image_for_language(
+             &self.project_dir,
++            self.language,
+             &self.current_append_dir,
+             name,
+         )
+@@ -570,8 +580,9 @@ impl ImageManager {
+ 
+     /// Load a BG resource with an explicit frame index (kept for compatibility).
+     pub fn load_bg_frame(&mut self, name: &str, frame_index: usize) -> Result<ImageHandle> {
+-        let (path, _ty) = crate::resource::find_bg_image_with_append_dir(
++        let (path, _ty) = crate::resource::find_bg_image_for_language(
+             &self.project_dir,
++            self.language,
+             &self.current_append_dir,
+             name,
+         )
+@@ -617,8 +628,9 @@ impl ImageManager {
+             return Ok(ImageHandle::new(album, cut));
+         }
+ 
+-        let (path, _ty) = crate::resource::find_g00_image_with_append_dir(
++        let (path, _ty) = crate::resource::find_g00_image_for_language(
+             &self.project_dir,
++            self.language,
+             &self.current_append_dir,
+             name,
+         )
+@@ -633,8 +645,9 @@ impl ImageManager {
+         &mut self,
+         part: &G00ComposePart,
+     ) -> Result<(RgbaImage, (u32, u32))> {
+-        let (path, ty) = crate::resource::find_g00_image_with_append_dir(
++        let (path, ty) = crate::resource::find_g00_image_for_language(
+             &self.project_dir,
++            self.language,
+             &self.current_append_dir,
+             &part.file_name,
+         )
+@@ -817,7 +830,7 @@ impl ImageManager {
+             .and_then(|value| value.to_str())
+             .unwrap_or("")
+             .to_ascii_lowercase();
+-        if ext == "g00" {
++        if matches!(ext.as_str(), "g00" | "g01") {
+             // C_tnm_d3d_resource_manager::create_album_from_g00() loads and
+             // caches the complete album once. GAN then only changes PATNO.
+             // Do the same here: the first requested cut decodes the G00 once
+diff --git a/crates/siglus_scene_vm/src/ios_host.rs b/crates/siglus_scene_vm/src/ios_host.rs
+index 0965a6b..f645e02 100644
+--- a/crates/siglus_scene_vm/src/ios_host.rs
++++ b/crates/siglus_scene_vm/src/ios_host.rs
+@@ -16,6 +16,7 @@ use crate::host::{
+     default_frame_interval_ms,
+ };
+ use crate::render::Renderer;
++use crate::resource::ResourceLanguage;
+ 
+ static IOS_PANIC_HOOK: Once = Once::new();
+ 
+@@ -66,9 +67,21 @@ unsafe fn build_host(
+     surface_height: u32,
+     native_scale_factor: f64,
+     game_root_utf8: *const c_char,
++    language_utf8: *const c_char,
+ ) -> anyhow::Result<Box<SiglusHost>> {
+     let view = NonNull::new(ui_view).ok_or_else(|| anyhow::anyhow!("ui_view is null"))?;
+     let game_root = unsafe { cstr_required(game_root_utf8, "game_root_utf8") }?;
++    let language = match unsafe { cstr_opt(language_utf8) }.as_deref() {
++        None | Some("ja") => ResourceLanguage::Original,
++        Some("chs") => ResourceLanguage::SimplifiedChinese,
++        _ => anyhow::bail!("Unsupported resource language"),
++    };
++    let mut config = SiglusHostConfig::new(std::path::PathBuf::from(game_root));
++    config.resource_language = language;
++    if language == ResourceLanguage::SimplifiedChinese {
++        crate::resource::find_initial_gameexe_path_for_language(&config.project_dir, language)?;
++        crate::resource::find_scene_pck_path_for_language(&config.project_dir, language)?;
++    }
+     let scale = if native_scale_factor.is_finite() && native_scale_factor > 0.0 {
+         native_scale_factor as f32
+     } else {
+@@ -85,7 +98,6 @@ unsafe fn build_host(
+             scale,
+         )
+     })?;
+-    let config = SiglusHostConfig::new(std::path::PathBuf::from(game_root));
+     pollster::block_on(SiglusHost::new_with_renderer(config, renderer)).map(Box::new)
+ }
+ 
+@@ -96,6 +108,27 @@ pub unsafe extern "C" fn siglus_ios_create(
+     surface_height: u32,
+     native_scale_factor: f64,
+     game_root_utf8: *const c_char,
++) -> *mut c_void {
++    unsafe {
++        siglus_ios_create_localized(
++            ui_view,
++            surface_width,
++            surface_height,
++            native_scale_factor,
++            game_root_utf8,
++            std::ptr::null(),
++        )
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn siglus_ios_create_localized(
++    ui_view: *mut c_void,
++    surface_width: u32,
++    surface_height: u32,
++    native_scale_factor: f64,
++    game_root_utf8: *const c_char,
++    language_utf8: *const c_char,
+ ) -> *mut c_void {
+     install_ios_panic_hook();
+     match unsafe {
+@@ -105,6 +138,7 @@ pub unsafe extern "C" fn siglus_ios_create(
+             surface_height,
+             native_scale_factor,
+             game_root_utf8,
++            language_utf8,
+         )
+     } {
+         Ok(mut host) => {
+@@ -290,16 +324,19 @@ pub unsafe extern "C" fn siglus_ios_logical_size(
+ pub unsafe extern "C" fn siglus_ios_touch(
+     handle: *mut c_void,
+     phase: i32,
+-    x_points: f64,
+-    y_points: f64,
++    game_x: f64,
++    game_y: f64,
+ ) {
+     if handle.is_null() {
+         return;
+     }
+     let host = unsafe { &mut *(handle as *mut SiglusHost) };
+-    // UIKit delivers points.  The VM input model is logical coordinates, so pass
+-    // points directly.
+-    host.touch(phase, x_points, y_points);
++    // Swift maps UIKit points to logical game pixels before each VM step.
++    match phase {
++        0..=2 => host.touch(phase, game_x, game_y),
++        3 => host.cancel_touch(),
++        _ => {}
++    }
+ }
+ 
+ #[unsafe(no_mangle)]
+diff --git a/crates/siglus_scene_vm/src/movie/mod.rs b/crates/siglus_scene_vm/src/movie/mod.rs
+index 2437c1e..404b80f 100644
+--- a/crates/siglus_scene_vm/src/movie/mod.rs
++++ b/crates/siglus_scene_vm/src/movie/mod.rs
+@@ -25,6 +25,7 @@ use kira::sound::streaming::{
+ 
+ use crate::assets::RgbaImage;
+ use crate::audio::{AudioHub, TrackKind};
++use crate::resource::ResourceLanguage;
+ 
+ const MPEG2_HEADER_PROBE_BYTES: usize = 256 * 1024;
+ const MPEG2_STREAM_CHUNK_BYTES: usize = 256 * 1024;
+@@ -367,6 +368,7 @@ impl Drop for OmvStreamState {
+ /// - OMV (`.omv`) via `siglus_assets::omv`
+ pub struct MovieManager {
+     project_dir: PathBuf,
++    language: ResourceLanguage,
+     current_append_dir: String,
+     current: Option<MovieInfo>,
+     cache: HashMap<PathBuf, MovieAsset>,
+@@ -391,6 +393,7 @@ impl std::fmt::Debug for MovieManager {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         f.debug_struct("MovieManager")
+             .field("project_dir", &self.project_dir)
++            .field("language", &self.language)
+             .field("current_append_dir", &self.current_append_dir)
+             .field("current", &self.current)
+             .field("cache_len", &self.cache.len())
+@@ -541,8 +544,13 @@ impl MovieManager {
+     }
+ 
+     pub fn new(project_dir: PathBuf) -> Self {
++        Self::new_with_language(project_dir, ResourceLanguage::Original)
++    }
++
++    pub fn new_with_language(project_dir: PathBuf, language: ResourceLanguage) -> Self {
+         Self {
+             project_dir,
++            language,
+             current_append_dir: String::new(),
+             current: None,
+             cache: HashMap::new(),
+@@ -632,7 +640,12 @@ impl MovieManager {
+     }
+ 
+     pub fn play(&mut self, file_name: &str, _wait: bool, _key_skip: bool) -> Result<MovieInfo> {
+-        let path = resolve_mov_path(&self.project_dir, &self.current_append_dir, file_name)?;
++        let path = resolve_mov_path(
++            &self.project_dir,
++            &self.current_append_dir,
++            file_name,
++            self.language,
++        )?;
+         let ext = path
+             .extension()
+             .and_then(|s| s.to_str())
+@@ -692,7 +705,12 @@ impl MovieManager {
+ 
+     /// Resolve and decode a movie asset into RGBA frames (cached).
+     pub fn ensure_asset(&mut self, file_name: &str) -> Result<(&MovieAsset, bool)> {
+-        let path = resolve_mov_path(&self.project_dir, &self.current_append_dir, file_name)?;
++        let path = resolve_mov_path(
++            &self.project_dir,
++            &self.current_append_dir,
++            file_name,
++            self.language,
++        )?;
+         self.ensure_asset_for_path(path)
+     }
+ 
+@@ -716,7 +734,12 @@ impl MovieManager {
+     }
+ 
+     pub fn poll_asset(&mut self, file_name: &str) -> Result<Option<(&MovieAsset, bool)>> {
+-        let path = resolve_mov_path(&self.project_dir, &self.current_append_dir, file_name)?;
++        let path = resolve_mov_path(
++            &self.project_dir,
++            &self.current_append_dir,
++            file_name,
++            self.language,
++        )?;
+         self.poll_asset_for_path(path)
+     }
+ 
+@@ -823,7 +846,12 @@ impl MovieManager {
+         if let Some(path) = self.path_cache.get(&key) {
+             return Ok(path.clone());
+         }
+-        let path = resolve_mov_path(&self.project_dir, &self.current_append_dir, file_name)?;
++        let path = resolve_mov_path(
++            &self.project_dir,
++            &self.current_append_dir,
++            file_name,
++            self.language,
++        )?;
+         self.path_cache.insert(key, path.clone());
+         Ok(path)
+     }
+@@ -1390,7 +1418,12 @@ impl MovieManager {
+     }
+ 
+     pub fn ensure_preview_frame(&mut self, file_name: &str) -> Result<Arc<RgbaImage>> {
+-        let path = resolve_mov_path(&self.project_dir, &self.current_append_dir, file_name)?;
++        let path = resolve_mov_path(
++            &self.project_dir,
++            &self.current_append_dir,
++            file_name,
++            self.language,
++        )?;
+         self.ensure_preview_frame_for_path(path)
+     }
+ 
+@@ -1570,9 +1603,14 @@ fn resolve_mov_path(
+     project_dir: &Path,
+     current_append_dir: &str,
+     file_name: &str,
++    language: ResourceLanguage,
+ ) -> Result<PathBuf> {
+-    let (path, _ty) =
+-        crate::resource::find_mov_path_with_append_dir(project_dir, current_append_dir, file_name)?;
++    let (path, _ty) = crate::resource::find_mov_path_with_append_dir_language(
++        project_dir,
++        current_append_dir,
++        file_name,
++        language,
++    )?;
+     Ok(path)
+ }
+ 
+diff --git a/crates/siglus_scene_vm/src/resource.rs b/crates/siglus_scene_vm/src/resource.rs
+index 5d81ae6..99ea508 100644
+--- a/crates/siglus_scene_vm/src/resource.rs
++++ b/crates/siglus_scene_vm/src/resource.rs
+@@ -24,6 +24,13 @@ use std::path::{Path, PathBuf};
+ 
+ use std::path::Component;
+ 
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub enum ResourceLanguage {
++    #[default]
++    Original,
++    SimplifiedChinese,
++}
++
+ #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+ use crate::wasm_vfs::SiglusVfs;
+ #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+@@ -1003,35 +1010,54 @@ pub(crate) fn initial_select_ini_append(project_dir: &Path) -> SelectIniAppendEn
+ /// missing.  Keeping the active append explicit is important because save/load
+ /// and return-to-menu can legitimately switch Scene.pck.
+ pub fn find_scene_pck_path_for_append(project_dir: &Path, append_dir: &str) -> Result<PathBuf> {
++    find_scene_pck_path_for_append_language(project_dir, append_dir, ResourceLanguage::Original)
++}
++
++pub fn find_scene_pck_path_for_append_language(
++    project_dir: &Path,
++    append_dir: &str,
++    language: ResourceLanguage,
++) -> Result<PathBuf> {
++    let file_name = match language {
++        ResourceLanguage::Original => "Scene.pck",
++        ResourceLanguage::SimplifiedChinese => "Scene.chs",
++    };
+     let mut base = project_dir.to_path_buf();
+     if !append_dir.is_empty() {
+         base = base.join(append_dir);
+     }
+-    let candidate = base.join("Scene.pck");
++    let candidate = base.join(file_name);
+     if let Some(path) = resolve_windows_case_insensitive_file(&candidate)? {
+         return Ok(path);
+     }
+ 
+-    // Historical extracted layouts used by this port sometimes place the root
+-    // Scene.pck under Data/. Preserve that compatibility only for the empty
+-    // append; an explicit Select.ini append must remain exact like C++.
++    // Historical extracted layouts used by this port sometimes place the scene
++    // pack under Data/. Preserve that compatibility for the selected language.
+     if append_dir.is_empty() {
+-        let legacy = project_dir.join("Data").join("Scene.pck");
++        let legacy = project_dir.join("Data").join(file_name);
+         if let Some(path) = resolve_windows_case_insensitive_file(&legacy)? {
+             return Ok(path);
+         }
+     }
+ 
+     bail!(
+-        "Scene.pck not found for append {:?} under {}",
++        "{} not found for append {:?} under {}",
++        file_name,
+         append_dir,
+         project_dir.display()
+     )
+ }
+ 
+ pub fn find_scene_pck_path(project_dir: &Path) -> Result<PathBuf> {
++    find_scene_pck_path_for_language(project_dir, ResourceLanguage::Original)
++}
++
++pub fn find_scene_pck_path_for_language(
++    project_dir: &Path,
++    language: ResourceLanguage,
++) -> Result<PathBuf> {
+     let append = initial_select_ini_append(project_dir);
+-    find_scene_pck_path_for_append(project_dir, &append.dir)
++    find_scene_pck_path_for_append_language(project_dir, &append.dir, language)
+ }
+ 
+ const GAMEEXE_CANDIDATES: &[&str] = &[
+@@ -1062,19 +1088,35 @@ const GAMEEXE_CANDIDATES: &[&str] = &[
+ /// selected from the same initial append as Scene.pck, not independently from
+ /// the project root. Localized candidate names are retained for this port.
+ pub fn find_initial_gameexe_path(project_dir: &Path) -> Result<PathBuf> {
++    find_initial_gameexe_path_for_language(project_dir, ResourceLanguage::Original)
++}
++
++pub fn find_initial_gameexe_path_for_language(
++    project_dir: &Path,
++    language: ResourceLanguage,
++) -> Result<PathBuf> {
+     let append = initial_select_ini_append(project_dir);
+     let mut base = project_dir.to_path_buf();
+     if !append.dir.is_empty() {
+         base = base.join(&append.dir);
+     }
+-    for name in GAMEEXE_CANDIDATES {
++    let candidates: &[&str] = match language {
++        ResourceLanguage::Original => GAMEEXE_CANDIDATES,
++        ResourceLanguage::SimplifiedChinese => &["Gameexe.chs"],
++    };
++    for name in candidates {
+         let candidate = base.join(name);
+         if let Some(path) = resolve_windows_case_insensitive_file(&candidate)? {
+             return Ok(path);
+         }
+     }
++    let expected = match language {
++        ResourceLanguage::Original => "Gameexe.dat",
++        ResourceLanguage::SimplifiedChinese => "Gameexe.chs",
++    };
+     bail!(
+-        "Gameexe.dat not found for initial append {:?} under {}",
++        "{} not found for initial append {:?} under {}",
++        expected,
+         append.dir,
+         project_dir.display()
+     )
+@@ -1172,6 +1214,23 @@ impl MovieType {
+     }
+ }
+ 
++// The translation supplies same-named G00 albums under the .g01 suffix.
++// Keep the resolved path as the cache key to avoid mixing menu atlases.
++fn localized_image(
++    path: PathBuf,
++    pct: PctType,
++    language: ResourceLanguage,
++) -> Result<(PathBuf, PctType)> {
++    if language == ResourceLanguage::SimplifiedChinese
++        && pct == PctType::G00
++        && let Some(translated) =
++            resolve_windows_case_insensitive_file(&path.with_extension("g01"))?
++    {
++        return Ok((translated, pct));
++    }
++    Ok((path, pct))
++}
++
+ /// Find an image path for BG loading.
+ ///
+ /// Original Siglus logic:
+@@ -1189,6 +1248,20 @@ pub fn find_bg_image_with_append_dir(
+     project_dir: &Path,
+     current_append_dir: &str,
+     name: &str,
++) -> Result<(PathBuf, PctType)> {
++    find_bg_image_for_language(
++        project_dir,
++        ResourceLanguage::Original,
++        current_append_dir,
++        name,
++    )
++}
++
++pub fn find_bg_image_for_language(
++    project_dir: &Path,
++    language: ResourceLanguage,
++    current_append_dir: &str,
++    name: &str,
+ ) -> Result<(PathBuf, PctType)> {
+     if name.is_empty() {
+         bail!("empty bg name");
+@@ -1199,16 +1272,16 @@ pub fn find_bg_image_with_append_dir(
+         let candidate = project_dir.join(as_path);
+         if let Some(candidate) = resolve_windows_case_insensitive_file(&candidate)? {
+             let pct = pct_from_path(&candidate)?;
+-            return Ok((candidate, pct));
++            return localized_image(candidate, pct, language);
+         }
+     }
+ 
+     for append_dir in ordered_append_dirs(project_dir, current_append_dir) {
+         if let Ok(found) = find_in_subdir(project_dir, &append_dir, "g00", name) {
+-            return Ok(found);
++            return localized_image(found.0, found.1, language);
+         }
+         if let Ok(found) = find_in_subdir(project_dir, &append_dir, "bg", name) {
+-            return Ok(found);
++            return localized_image(found.0, found.1, language);
+         }
+     }
+ 
+@@ -1227,6 +1300,20 @@ pub fn find_g00_image_with_append_dir(
+     project_dir: &Path,
+     current_append_dir: &str,
+     name: &str,
++) -> Result<(PathBuf, PctType)> {
++    find_g00_image_for_language(
++        project_dir,
++        ResourceLanguage::Original,
++        current_append_dir,
++        name,
++    )
++}
++
++pub fn find_g00_image_for_language(
++    project_dir: &Path,
++    language: ResourceLanguage,
++    current_append_dir: &str,
++    name: &str,
+ ) -> Result<(PathBuf, PctType)> {
+     if name.is_empty() {
+         bail!("empty image name");
+@@ -1237,13 +1324,13 @@ pub fn find_g00_image_with_append_dir(
+         let candidate = project_dir.join(as_path);
+         if let Some(candidate) = resolve_windows_case_insensitive_file(&candidate)? {
+             let pct = pct_from_path(&candidate)?;
+-            return Ok((candidate, pct));
++            return localized_image(candidate, pct, language);
+         }
+     }
+ 
+     for append_dir in ordered_append_dirs(project_dir, current_append_dir) {
+         if let Ok(found) = find_in_subdir(project_dir, &append_dir, "g00", name) {
+-            return Ok(found);
++            return localized_image(found.0, found.1, language);
+         }
+     }
+ 
+@@ -1304,11 +1391,37 @@ pub fn find_mov_path_with_append_dir(
+     project_dir: &Path,
+     current_append_dir: &str,
+     file_name: &str,
++) -> Result<(PathBuf, MovieType)> {
++    find_mov_path_with_append_dir_language(
++        project_dir,
++        current_append_dir,
++        file_name,
++        ResourceLanguage::Original,
++    )
++}
++
++pub fn find_mov_path_with_append_dir_language(
++    project_dir: &Path,
++    current_append_dir: &str,
++    file_name: &str,
++    language: ResourceLanguage,
+ ) -> Result<(PathBuf, MovieType)> {
+     if file_name.is_empty() {
+         bail!("empty movie name");
+     }
+ 
++    // Scripts may include the directory and Windows separators explicitly.
++    let normalized = file_name.replace('\\', "/");
++    let file_name = match normalized.split_once('/') {
++        Some((dir, name))
++            if language == ResourceLanguage::SimplifiedChinese
++                && dir.eq_ignore_ascii_case("mov")
++                && !name.contains('/') =>
++        {
++            name
++        }
++        _ => normalized.as_str(),
++    };
+     let p = Path::new(file_name);
+     if p.is_absolute() {
+         if let Some(path) = resolve_windows_case_insensitive_file(p)? {
+@@ -1327,27 +1440,33 @@ pub fn find_mov_path_with_append_dir(
+     }
+ 
+     let (stem, explicit_ext) = split_name_ext(file_name);
++    let movie_dirs: &[&str] = match language {
++        ResourceLanguage::Original => &["mov"],
++        ResourceLanguage::SimplifiedChinese => &["mov_chs", "mov"],
++    };
+     for append_dir in ordered_append_dirs(project_dir, current_append_dir) {
+-        let base = base_in_append(project_dir, &append_dir, "mov");
+-        if let Some(ext) = explicit_ext {
+-            let ty = movie_type_from_ext(ext)?;
+-            let p = base.join(format!("{stem}.{ext}"));
+-            if let Some(path) = resolve_windows_case_insensitive_file(&p)? {
+-                return Ok((path, ty));
++        for movie_dir in movie_dirs {
++            let base = base_in_append(project_dir, &append_dir, movie_dir);
++            if let Some(ext) = explicit_ext {
++                let ty = movie_type_from_ext(ext)?;
++                let candidate = base.join(format!("{stem}.{ext}"));
++                if let Some(path) = resolve_windows_case_insensitive_file(&candidate)? {
++                    return Ok((path, ty));
++                }
++                continue;
+             }
+-            continue;
+-        }
+ 
+-        for (ext, ty_id) in MOV_ORDER {
+-            let p = base.join(format!("{stem}.{ext}"));
+-            if let Some(path) = resolve_windows_case_insensitive_file(&p)? {
+-                let ty = MovieType::from_id(ty_id).expect("valid movie type");
+-                return Ok((path, ty));
++            for (ext, ty_id) in MOV_ORDER {
++                let candidate = base.join(format!("{stem}.{ext}"));
++                if let Some(path) = resolve_windows_case_insensitive_file(&candidate)? {
++                    let ty = MovieType::from_id(ty_id).expect("valid movie type");
++                    return Ok((path, ty));
++                }
+             }
+         }
+     }
+ 
+-    bail!("movie not found: {file_name}");
++    bail!("movie not found: {file_name}")
+ }
+ 
+ pub fn find_audio_path_with_append_dir(
+@@ -1654,7 +1773,7 @@ fn pct_from_path(p: &Path) -> Result<PctType> {
+ 
+ fn pct_from_ext(ext: &str) -> Result<PctType> {
+     match ext.to_ascii_lowercase().as_str() {
+-        "g00" => Ok(PctType::G00),
++        "g00" | "g01" => Ok(PctType::G00),
+         "bmp" => Ok(PctType::Bmp),
+         "png" => Ok(PctType::Png),
+         "jpg" | "jpeg" => Ok(PctType::Jpg),
+@@ -1756,3 +1875,131 @@ pub(crate) fn resolve_dat_file_path(
+     }
+     Ok(None)
+ }
++
++#[cfg(test)]
++mod rewriteplus_language_tests {
++    use super::*;
++
++    fn project(name: &str) -> PathBuf {
++        std::env::temp_dir().join(format!(
++            "rewriteplus-language-{name}-{}",
++            std::process::id()
++        ))
++    }
++
++    #[test]
++    fn selects_matching_gameexe_and_scene_and_rejects_missing_translation() {
++        let root = project("assets");
++        let _ = fs::remove_dir_all(&root);
++        fs::create_dir_all(&root).unwrap();
++        fs::write(root.join("Gameexe.dat"), b"ja").unwrap();
++        fs::write(root.join("Gameexe.chs"), b"zh").unwrap();
++        fs::write(root.join("Scene.pck"), b"ja").unwrap();
++        fs::write(root.join("Scene.chs"), b"zh").unwrap();
++
++        assert_eq!(
++            fs::read(
++                find_initial_gameexe_path_for_language(&root, ResourceLanguage::Original).unwrap()
++            )
++            .unwrap(),
++            b"ja"
++        );
++        assert_eq!(
++            fs::read(
++                find_initial_gameexe_path_for_language(&root, ResourceLanguage::SimplifiedChinese)
++                    .unwrap()
++            )
++            .unwrap(),
++            b"zh"
++        );
++        assert_eq!(
++            fs::read(
++                find_scene_pck_path_for_language(&root, ResourceLanguage::SimplifiedChinese)
++                    .unwrap()
++            )
++            .unwrap(),
++            b"zh"
++        );
++        fs::remove_file(root.join("Scene.chs")).unwrap();
++        invalidate_game_path_cache(&root.join("Scene.chs"));
++        assert!(
++            find_scene_pck_path_for_language(&root, ResourceLanguage::SimplifiedChinese).is_err()
++        );
++        fs::remove_dir_all(root).unwrap();
++    }
++
++    #[test]
++    fn prefers_chinese_subtitle_movie_but_keeps_shared_movie_fallback() {
++        let root = project("movies");
++        let _ = fs::remove_dir_all(&root);
++        fs::create_dir_all(root.join("mov")).unwrap();
++        fs::create_dir_all(root.join("mov_chs")).unwrap();
++        fs::write(root.join("mov/ED00.wmv"), b"ja").unwrap();
++        fs::write(root.join("mov_chs/ED00.wmv"), b"zh").unwrap();
++        fs::write(root.join("mov/OP00.wmv"), b"shared").unwrap();
++
++        let chinese = find_mov_path_with_append_dir_language(
++            &root,
++            "",
++            "ED00.wmv",
++            ResourceLanguage::SimplifiedChinese,
++        )
++        .unwrap()
++        .0;
++        let japanese = find_mov_path_with_append_dir_language(
++            &root,
++            "",
++            "ED00.wmv",
++            ResourceLanguage::Original,
++        )
++        .unwrap()
++        .0;
++        let shared = find_mov_path_with_append_dir_language(
++            &root,
++            "",
++            "OP00.wmv",
++            ResourceLanguage::SimplifiedChinese,
++        )
++        .unwrap()
++        .0;
++        assert_eq!(fs::read(chinese).unwrap(), b"zh");
++        assert_eq!(fs::read(japanese).unwrap(), b"ja");
++        assert_eq!(fs::read(shared).unwrap(), b"shared");
++        for name in ["ed00", "mov/ED00.wmv", r"mov\ED00.wmv"] {
++            let (path, _) = find_mov_path_with_append_dir_language(
++                &root,
++                "",
++                name,
++                ResourceLanguage::SimplifiedChinese,
++            )
++            .unwrap();
++            assert_eq!(fs::read(path).unwrap(), b"zh");
++        }
++        fs::remove_dir_all(root).unwrap();
++    }
++
++    #[test]
++    fn image_manager_decodes_language_specific_and_shared_albums() {
++        use crate::image_manager::ImageManager;
++        let root = project("images");
++        fs::create_dir_all(root.join("g00")).unwrap();
++        let pixel = |red: u8| [0, 1, 0, 1, 0, 12, 0, 0, 0, 4, 0, 0, 0, 1, 10, 20, red];
++        fs::write(root.join("g00/Menu.g00"), pixel(40)).unwrap();
++        fs::write(root.join("g00/Menu.g01"), pixel(80)).unwrap();
++        fs::write(root.join("g00/Shared.g00"), pixel(60)).unwrap();
++        let mut ja = ImageManager::new(root.clone());
++        let mut zh =
++            ImageManager::new_with_language(root.clone(), ResourceLanguage::SimplifiedChinese);
++        let original = ja.load_g00("Menu", 0).unwrap();
++        assert_eq!(ja.get(&original).unwrap().rgba[0], 40);
++        for name in ["menu", "Menu.g00", "g00/Menu.g00"] {
++            let translated = zh.load_g00(name, 0).unwrap();
++            assert_eq!(zh.get(&translated).unwrap().rgba[0], 80);
++        }
++        let bg = zh.load_bg("Menu").unwrap();
++        assert_eq!(zh.get(&bg).unwrap().rgba[0], 80);
++        let shared = zh.load_g00("Shared", 0).unwrap();
++        assert_eq!(zh.get(&shared).unwrap().rgba[0], 60);
++        fs::remove_dir_all(root).unwrap();
++    }
++}
+diff --git a/crates/siglus_scene_vm/src/runtime/forms/pcmch.rs b/crates/siglus_scene_vm/src/runtime/forms/pcmch.rs
+index dbfb9d3..a1ac06f 100644
+--- a/crates/siglus_scene_vm/src/runtime/forms/pcmch.rs
++++ b/crates/siglus_scene_vm/src/runtime/forms/pcmch.rs
+@@ -1,7 +1,7 @@
+ use std::path::{Path, PathBuf};
+ 
+ use anyhow::{Context, Result, bail};
+-use siglus_assets::gameexe::{GameexeConfig, decode_gameexe_dat_bytes};
++use siglus_assets::gameexe::GameexeConfig;
+ 
+ use crate::audio::bgm::decode_bgm_to_wav_bytes;
+ use crate::runtime::{CommandContext, Value};
+@@ -138,54 +138,8 @@ fn resolve_subdir_path(
+     .map(|(path, _ty)| path)
+ }
+ 
+-fn find_gameexe_path(project_dir: &Path) -> Option<PathBuf> {
+-    const CANDIDATES: &[&str] = &[
+-        "Gameexe.dat",
+-        "Gameexe.ini",
+-        "gameexe.dat",
+-        "gameexe.ini",
+-        "GameexeEN.dat",
+-        "GameexeEN.ini",
+-        "GameexeZH.dat",
+-        "GameexeZH.ini",
+-        "GameexeZHTW.dat",
+-        "GameexeZHTW.ini",
+-        "GameexeDE.dat",
+-        "GameexeDE.ini",
+-        "GameexeES.dat",
+-        "GameexeES.ini",
+-        "GameexeFR.dat",
+-        "GameexeFR.ini",
+-        "GameexeID.dat",
+-        "GameexeID.ini",
+-    ];
+-    for name in CANDIDATES {
+-        let p = project_dir.join(name);
+-        if let Some(path) = crate::resource::resolve_game_file(&p).ok().flatten() {
+-            return Some(path);
+-        }
+-    }
+-    None
+-}
+-
+-fn load_gameexe_config(project_dir: &Path) -> Option<GameexeConfig> {
+-    let path = find_gameexe_path(project_dir)?;
+-    let raw = crate::resource::read_file_bytes(&path).ok()?;
+-    if path
+-        .extension()
+-        .and_then(|s| s.to_str())
+-        .is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
+-    {
+-        let text = String::from_utf8(raw).ok()?;
+-        return Some(GameexeConfig::from_text(&text));
+-    }
+-    let opt = crate::resource::load_gameexe_decode_options(project_dir).ok()?;
+-    let (text, _report) = decode_gameexe_dat_bytes(&raw, &opt).ok()?;
+-    Some(GameexeConfig::from_text(&text))
+-}
+-
+-fn lookup_gameexe_bgm_file_name(project_dir: &Path, regist_name: &str) -> Option<String> {
+-    let cfg = load_gameexe_config(project_dir)?;
++fn lookup_gameexe_bgm_file_name(cfg: Option<&GameexeConfig>, regist_name: &str) -> Option<String> {
++    let cfg = cfg?;
+     let target = regist_name.trim().to_ascii_lowercase();
+     let cnt = cfg.indexed_count("BGM");
+     for i in 0..cnt {
+@@ -253,7 +207,7 @@ fn play_named_source(
+     }
+ 
+     if let Some(name) = bgm_name.filter(|s| !s.is_empty()) {
+-        if let Some(mapped_name) = lookup_gameexe_bgm_file_name(&ctx.project_dir, name)
++        if let Some(mapped_name) = lookup_gameexe_bgm_file_name(ctx.tables.gameexe.as_ref(), name)
+             && let Some(path) = resolve_subdir_path(
+                 &ctx.project_dir,
+                 &ctx.globals.append_dir,
+diff --git a/crates/siglus_scene_vm/src/runtime/forms/stage.rs b/crates/siglus_scene_vm/src/runtime/forms/stage.rs
+index dc59d02..05f7aa2 100644
+--- a/crates/siglus_scene_vm/src/runtime/forms/stage.rs
++++ b/crates/siglus_scene_vm/src/runtime/forms/stage.rs
+@@ -5446,8 +5446,9 @@ fn sample_object_pixel_component(
+         return 0;
+     };
+ 
+-    let Ok((path, _pct)) = crate::resource::find_g00_image_with_append_dir(
++    let Ok((path, _pct)) = crate::resource::find_g00_image_for_language(
+         ctx.images.project_dir(),
++        ctx.resource_language,
+         &ctx.globals.append_dir,
+         &file,
+     ) else {
+@@ -11769,8 +11770,9 @@ fn dispatch_object_state_op(
+         // GET_PAT_CNT returns the available pattern count.
+         let mut cnt = 0i64;
+         if let Some(name) = obj.file_name.as_deref()
+-            && let Ok((path, pct)) = crate::resource::find_g00_image_with_append_dir(
++            && let Ok((path, pct)) = crate::resource::find_g00_image_for_language(
+                 ctx.images.project_dir(),
++                ctx.resource_language,
+                 &ctx.globals.append_dir,
+                 name,
+             )
+@@ -11856,8 +11858,9 @@ fn dispatch_object_state_op(
+                             sy = i64::from(height);
+                         }
+                     } else if let Some(name) = obj.file_name.as_deref()
+-                        && let Ok((path, _pct)) = crate::resource::find_g00_image_with_append_dir(
++                        && let Ok((path, _pct)) = crate::resource::find_g00_image_for_language(
+                             ctx.images.project_dir(),
++                            ctx.resource_language,
+                             &ctx.globals.append_dir,
+                             name,
+                         )
+diff --git a/crates/siglus_scene_vm/src/runtime/mod.rs b/crates/siglus_scene_vm/src/runtime/mod.rs
+index 82edbe2..ad6a85f 100644
+--- a/crates/siglus_scene_vm/src/runtime/mod.rs
++++ b/crates/siglus_scene_vm/src/runtime/mod.rs
+@@ -396,6 +396,7 @@ pub struct CommandContext {
+     /// Reused element/chain buffers (see `IntVecPool`).
+     pub int_vec_pool: IntVecPool,
+     pub project_dir: PathBuf,
++    pub resource_language: crate::resource::ResourceLanguage,
+ 
+     /// Project-wide variable DWORD used by encrypted Emote PSB files. Native
+     /// hosts preload/recover this before scene execution; direct VM users still
+@@ -472,6 +473,8 @@ pub struct CommandContext {
+     /// capacity avoids allocating a new HashSet every frame while storing only
+     /// compact backend ids rather than cloned Sprite payloads.
+     render_object_keys_scratch: HashSet<(LayerId, SpriteId)>,
++    // Host presentation policy. Scripts may change visibility during play.
++    draw_custom_cursor: bool,
+     mouse_cursor_cache: HashMap<(i64, String), MouseCursorRuntime>,
+     #[cfg(target_os = "horizon")]
+     pub(crate) controller_cursor_visible: bool,
+@@ -830,6 +833,7 @@ impl CommandContext {
+         self.layers.clear_all();
+         self.gfx = graphics::GfxRuntime::default();
+         self.ui = ui::UiRuntime::with_layout_profile(self.font_cache.layout_profile());
++        self.ui.font_cache.resource_language = self.resource_language;
+         self.wait = wait::VmWait::default();
+         self.stack.clear();
+         self.render_object_keys_scratch.clear();
+@@ -1555,8 +1559,16 @@ impl CommandContext {
+         }
+     }
+     pub fn new(project_dir: PathBuf) -> Self {
++        Self::new_with_resource_language(project_dir, crate::resource::ResourceLanguage::Original)
++    }
++
++    pub fn new_with_resource_language(
++        project_dir: PathBuf,
++        resource_language: crate::resource::ResourceLanguage,
++    ) -> Self {
+         let mut unknown = unknown::UnknownOpRecorder::default();
+-        let tables = tables::AssetTables::load(&project_dir, &mut unknown);
++        let tables =
++            tables::AssetTables::load_for_language(&project_dir, &mut unknown, resource_language);
+         // All native entry points (including the desktop executable) must
+         // recover/cache the PSB key before script execution can create a model.
+         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+@@ -1570,20 +1582,22 @@ impl CommandContext {
+         let ids = constants::RuntimeConstants::default();
+ 
+         let audio = AudioHub::new();
+-        let mut images = ImageManager::new(project_dir.clone());
++        let mut images = ImageManager::new_with_language(project_dir.clone(), resource_language);
+         let solid_white = images.solid_rgba((255, 255, 255, 255));
+-        let tonecurve = tonecurve::ToneCurveRuntime::new(&project_dir);
++        let tonecurve =
++            tonecurve::ToneCurveRuntime::from_config(&project_dir, tables.gameexe.as_ref());
+ 
+         let mut ctx = Self {
+             images,
+             layers: LayerManager::default(),
+             audio,
+-            bgm: BgmEngine::new(project_dir.clone()),
++            bgm: BgmEngine::new_with_language(project_dir.clone(), resource_language),
+             koe: KoeEngine::new(project_dir.clone()),
+             pcm: PcmEngine::new(project_dir.clone()),
+             se: SeEngine::new(project_dir.clone()),
+-            movie: MovieManager::new(project_dir.clone()),
++            movie: MovieManager::new_with_language(project_dir.clone(), resource_language),
+             project_dir,
++            resource_language,
+             emote_key,
+             solid_white,
+             tables,
+@@ -1613,6 +1627,7 @@ impl CommandContext {
+             tonecurve,
+             excall_state: ExcallCompatState::default(),
+             render_object_keys_scratch: HashSet::default(),
++            draw_custom_cursor: !cfg!(target_os = "ios"),
+             mouse_cursor_cache: HashMap::default(),
+             #[cfg(target_os = "horizon")]
+             controller_cursor_visible: false,
+@@ -1655,6 +1670,8 @@ impl CommandContext {
+             stage_button_focus: None,
+             suppress_next_right_syscom_open: false,
+         };
++        ctx.font_cache.resource_language = resource_language;
++        ctx.ui.font_cache.resource_language = resource_language;
+         ctx.set_active_append(initial_append.dir, initial_append.name);
+         ctx.apply_gameexe_runtime_defaults();
+         ctx.prepare_text_font();
+@@ -2031,8 +2048,9 @@ impl CommandContext {
+ 
+     fn load_mouse_cursor_runtime_uncached(&mut self, cursor_no: i64) -> Option<MouseCursorRuntime> {
+         let file_name = self.mouse_cursor_file_name(cursor_no)?;
+-        let (path, pct) = match crate::resource::find_g00_image_with_append_dir(
++        let (path, pct) = match crate::resource::find_g00_image_for_language(
+             &self.project_dir,
++            self.resource_language,
+             self.images.current_append_dir(),
+             &file_name,
+         ) {
+@@ -2108,10 +2126,13 @@ impl CommandContext {
+ 
+     pub fn has_active_custom_mouse_cursor(&mut self) -> bool {
+         let cursor_no = self.globals.script.cursor_no;
+-        self.load_mouse_cursor_runtime(cursor_no).is_some()
++        self.draw_custom_cursor && self.load_mouse_cursor_runtime(cursor_no).is_some()
+     }
+ 
+     fn custom_mouse_cursor_needs_tick(&self) -> bool {
++        if !self.draw_custom_cursor {
++            return false;
++        }
+         let cursor_no = self.globals.script.cursor_no;
+         if cursor_no < 0 || cursor_no as usize >= self.mouse_cursor_count() {
+             return false;
+@@ -2283,8 +2304,11 @@ impl CommandContext {
+ 
+         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+         let pck = {
+-            let scene_pck_path =
+-                crate::resource::find_scene_pck_path_for_append(&self.project_dir, &active_append)?;
++            let scene_pck_path = crate::resource::find_scene_pck_path_for_append_language(
++                &self.project_dir,
++                &active_append,
++                self.resource_language,
++            )?;
+             let bytes = crate::resource::read_file_bytes(&scene_pck_path)?;
+             let key_cfg = ["key.toml", "Key.toml"].iter().find_map(|name| {
+                 let p = self.project_dir.join(name);
+@@ -2310,8 +2334,11 @@ impl CommandContext {
+         };
+         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+         let pck = {
+-            let scene_pck_path =
+-                crate::resource::find_scene_pck_path_for_append(&self.project_dir, &active_append)?;
++            let scene_pck_path = crate::resource::find_scene_pck_path_for_append_language(
++                &self.project_dir,
++                &active_append,
++                self.resource_language,
++            )?;
+             let opt = crate::resource::load_scene_pck_decode_options(&self.project_dir)?;
+             ScenePck::load_lazy(&scene_pck_path, &opt)?
+         };
+@@ -2349,13 +2376,15 @@ impl CommandContext {
+ 
+         // Drop the old streaming BGM engine before replacing its AudioHub so
+         // decoder stop commands are delivered to the old mixer.
+-        self.bgm = BgmEngine::new(self.project_dir.clone());
++        self.bgm = BgmEngine::new_with_language(self.project_dir.clone(), self.resource_language);
+         self.audio = AudioHub::new();
+         self.koe = KoeEngine::new(self.project_dir.clone());
+         self.pcm = PcmEngine::new(self.project_dir.clone());
+         self.se = SeEngine::new(self.project_dir.clone());
+-        self.movie = MovieManager::new(self.project_dir.clone());
+-        self.images = ImageManager::new(self.project_dir.clone());
++        self.movie =
++            MovieManager::new_with_language(self.project_dir.clone(), self.resource_language);
++        self.images =
++            ImageManager::new_with_language(self.project_dir.clone(), self.resource_language);
+         self.mouse_cursor_cache.clear();
+         #[cfg(target_os = "horizon")]
+         {
+@@ -2366,6 +2395,8 @@ impl CommandContext {
+         self.gfx = graphics::GfxRuntime::default();
+         self.ui = ui::UiRuntime::with_layout_profile(self.font_cache.layout_profile());
+         self.font_cache = FontCache::with_layout_profile(self.font_cache.layout_profile());
++        self.font_cache.resource_language = self.resource_language;
++        self.ui.font_cache.resource_language = self.resource_language;
+         self.wait = wait::VmWait::default();
+         self.stack.clear();
+ 
+@@ -2476,7 +2507,10 @@ impl CommandContext {
+         self.globals.syscom.font_list = font_list;
+         self.globals.syscom.return_scene_once = return_scene_once;
+ 
+-        self.tonecurve = tonecurve::ToneCurveRuntime::new(&self.project_dir);
++        self.tonecurve = tonecurve::ToneCurveRuntime::from_config(
++            &self.project_dir,
++            self.tables.gameexe.as_ref(),
++        );
+         self.excall_state = ExcallCompatState::default();
+         self.render_object_keys_scratch.clear();
+         self.render_object_keys_scratch.shrink_to_fit();
+@@ -4216,6 +4250,42 @@ impl CommandContext {
+         was_selecting
+     }
+ 
++    /// Drop a cancelled UIKit contact without firing release actions, movie
++    /// skips, choice decisions or message advances. Keep keyboard input alive.
++    #[cfg(any(target_os = "ios", test))]
++    pub(crate) fn cancel_touch(&mut self) {
++        self.input.clear_mouse();
++        self.script_input.clear_mouse();
++        self.button_decide_capture = false;
++        self.finish_editbox_mouse_up(input::VmMouseButton::Left);
++        self.globals.syscom.msg_back_slider_dragging = false;
++        self.globals.syscom.msg_back_content_dragging = false;
++        self.globals.selbtn.pressed_inside = false;
++        if self.globals.selbtn.pressed_index.take().is_some() {
++            self.sync_selbtn_item_selection();
++        }
++        for st in self.globals.stage_forms.values_mut() {
++            for group in st.group_lists.values_mut().flatten() {
++                group.pushed_button_no = -1;
++                group.pushed_runtime_slot = None;
++                group.pushed_message_button = false;
++            }
++            for obj in st.object_lists.values_mut().flatten() {
++                clear_button_pushed_recursive(obj);
++            }
++            for mwnd in st.mwnd_lists.values_mut().flatten() {
++                for obj in mwnd
++                    .button_list
++                    .iter_mut()
++                    .chain(&mut mwnd.face_list)
++                    .chain(&mut mwnd.object_list)
++                {
++                    clear_button_pushed_recursive(obj);
++                }
++            }
++        }
++    }
++
+     pub fn on_mouse_up(&mut self, b: input::VmMouseButton) {
+         if sg_input_trace_enabled() {
+             eprintln!(
+@@ -8556,7 +8626,7 @@ impl CommandContext {
+     }
+ 
+     pub fn render_frame_with_effects(&mut self) -> RenderFrame {
+-        self.render_frame_with_effects_inner(true)
++        self.render_frame_with_effects_inner(self.draw_custom_cursor)
+     }
+ 
+     /// Compatibility/debug flattening. Actual presentation uses `RenderFrame`
+@@ -15890,6 +15960,74 @@ mod rectangle_button_tests {
+         ctx
+     }
+ 
++    #[test]
++    fn rewriteplus_hidden_cursor_preserves_button_hits_and_input_frames() {
++        let mut ctx = gallery_buttons();
++        let form = ctx.ids.form_global_stage;
++        ctx.globals.script.cursor_no = 0;
++        ctx.globals.script.cursor_runtime_visible = true;
++        ctx.globals.script.cursor_disp_off = false;
++        let key = (0, ctx.images.current_append_dir().to_string());
++        let image_id = ctx.images.solid_rgba((0, 255, 255, 255));
++        ctx.mouse_cursor_cache.insert(
++            key,
++            MouseCursorRuntime {
++                frames: vec![MouseCursorFrameRuntime {
++                    image_id,
++                    hot_x: 0,
++                    hot_y: 0,
++                }],
++                anime_speed_ms: 100,
++            },
++        );
++        ctx.on_mouse_move(93, 300);
++        ctx.draw_custom_cursor = true;
++        let visible = ctx.render_frame_with_effects().sprites.len();
++        ctx.draw_custom_cursor = false;
++        assert_eq!(ctx.render_frame_with_effects().sprites.len() + 1, visible);
++        assert!(!ctx.custom_mouse_cursor_needs_tick());
++        assert!(!ctx.has_active_custom_mouse_cursor());
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        ctx.sync_script_input_from_runtime();
++        assert!(ctx.script_input.vk_is_down(1));
++        ctx.input.next_frame();
++        ctx.on_mouse_up(input::VmMouseButton::Left);
++        assert_eq!(
++            ctx.globals.stage_forms[&form].group_lists[&1][0].decided_button_no,
++            14
++        );
++    }
++
++    #[test]
++    fn rewriteplus_cancel_clears_capture_without_deciding_or_sticking() {
++        let mut ctx = gallery_buttons();
++        let form = ctx.ids.form_global_stage;
++        ctx.on_mouse_move(93, 300);
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        ctx.sync_script_input_from_runtime();
++        assert_eq!(
++            ctx.globals.stage_forms[&form].group_lists[&1][0].pushed_button_no,
++            14
++        );
++        ctx.cancel_touch();
++        let first = &ctx.globals.stage_forms[&form].group_lists[&1][0];
++        assert!(first.is_doing() && first.pushed_runtime_slot.is_none());
++        assert_eq!(first.decided_button_no, globals::TNM_GROUP_NOT_DECIDED);
++        assert!(!ctx.input.vk_is_down(1) && !ctx.script_input.vk_is_down(1));
++        assert!(!ctx.input.vk_up_stock(1) && !ctx.input.vk_down_up_stock(1));
++        ctx.on_mouse_move(193, 300);
++        assert_eq!(
++            ctx.globals.stage_forms[&form].group_lists[&1][0].pushed_button_no,
++            -1
++        );
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        ctx.on_mouse_up(input::VmMouseButton::Left);
++        assert_eq!(
++            ctx.globals.stage_forms[&form].group_lists[&1][0].decided_button_no,
++            13
++        );
++    }
++
+     #[test]
+     fn transparent_gallery_rectangles_select_the_character_under_the_mouse() {
+         let mut ctx = gallery_buttons();
+diff --git a/crates/siglus_scene_vm/src/runtime/tables.rs b/crates/siglus_scene_vm/src/runtime/tables.rs
+index 3fa0b97..d398a18 100644
+--- a/crates/siglus_scene_vm/src/runtime/tables.rs
++++ b/crates/siglus_scene_vm/src/runtime/tables.rs
+@@ -472,15 +472,28 @@ impl Default for AssetTables {
+ 
+ impl AssetTables {
+     pub fn load(project_dir: &Path, unknown: &mut UnknownOpRecorder) -> Self {
++        Self::load_for_language(
++            project_dir,
++            unknown,
++            crate::resource::ResourceLanguage::Original,
++        )
++    }
++
++    pub fn load_for_language(
++        project_dir: &Path,
++        unknown: &mut UnknownOpRecorder,
++        language: crate::resource::ResourceLanguage,
++    ) -> Self {
+         let mut out = Self::default();
+ 
+-        let gameexe_path = match crate::resource::find_initial_gameexe_path(project_dir) {
+-            Ok(path) => path,
+-            Err(_) => {
+-                unknown.record_note("gameexe.missing");
+-                return out;
+-            }
+-        };
++        let gameexe_path =
++            match crate::resource::find_initial_gameexe_path_for_language(project_dir, language) {
++                Ok(path) => path,
++                Err(_) => {
++                    unknown.record_note("gameexe.missing");
++                    return out;
++                }
++            };
+ 
+         let raw = match crate::resource::read_file_bytes(&gameexe_path) {
+             Ok(b) => b,
+diff --git a/crates/siglus_scene_vm/src/runtime/tonecurve.rs b/crates/siglus_scene_vm/src/runtime/tonecurve.rs
+index b3abd3d..2c49de9 100644
+--- a/crates/siglus_scene_vm/src/runtime/tonecurve.rs
++++ b/crates/siglus_scene_vm/src/runtime/tonecurve.rs
+@@ -23,8 +23,12 @@ pub struct ToneCurveRuntime {
+ 
+ impl ToneCurveRuntime {
+     pub fn new(project_dir: &Path) -> Self {
++        Self::from_config(project_dir, load_gameexe_config(project_dir).as_ref())
++    }
++
++    pub fn from_config(project_dir: &Path, config: Option<&GameexeConfig>) -> Self {
+         let mut out = Self::default();
+-        if let Some(path) = find_tonecurve_path(project_dir) {
++        if let Some(path) = config.and_then(|cfg| find_tonecurve_path(project_dir, cfg)) {
+             out.source_path = Some(path.clone());
+             out.rows = load_tonecurve_rows(&path).ok();
+         }
+@@ -86,8 +90,7 @@ impl ToneCurveRuntime {
+     }
+ }
+ 
+-fn find_tonecurve_path(project_dir: &Path) -> Option<PathBuf> {
+-    let cfg = load_gameexe_config(project_dir)?;
++fn find_tonecurve_path(project_dir: &Path, cfg: &GameexeConfig) -> Option<PathBuf> {
+     let rel = cfg.get_unquoted("TONECURVE_FILE")?;
+     if rel.trim().is_empty() {
+         return None;
+diff --git a/crates/siglus_scene_vm/src/runtime/ui.rs b/crates/siglus_scene_vm/src/runtime/ui.rs
+index ba68685..1df47dc 100644
+--- a/crates/siglus_scene_vm/src/runtime/ui.rs
++++ b/crates/siglus_scene_vm/src/runtime/ui.rs
+@@ -544,7 +544,7 @@ pub struct UiRuntime {
+     font_bold: bool,
+     font_paths: Vec<PathBuf>,
+     font_scanned: bool,
+-    font_cache: FontCache,
++    pub(crate) font_cache: FontCache,
+ }
+ 
+ impl UiRuntime {
+@@ -2417,7 +2417,9 @@ impl UiRuntime {
+                 self.apply_mwnd_projection(&proj);
+             } else {
+                 let child = self.mwnd_instances.entry(key).or_insert_with(|| {
+-                    Box::new(UiRuntime::with_layout_profile(self.layout_profile))
++                    let mut child = UiRuntime::with_layout_profile(self.layout_profile);
++                    child.font_cache.resource_language = self.font_cache.resource_language;
++                    Box::new(child)
+                 });
+                 child.apply_mwnd_projection(&proj);
+             }
+diff --git a/crates/siglus_scene_vm/src/text_render.rs b/crates/siglus_scene_vm/src/text_render.rs
+index a800284..64a15b0 100644
+--- a/crates/siglus_scene_vm/src/text_render.rs
++++ b/crates/siglus_scene_vm/src/text_render.rs
+@@ -15,6 +15,11 @@ use std::sync::{Mutex, OnceLock};
+ static MISSING_CONFIGURED_FONTS_LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+ 
+ // Share one embedded font allocation between game text and desktop dialogs.
++// This file is fetched and hash-checked by the project adapter. All caches
++// borrow the same mapped OTF, including after a return to the title screen.
++pub(crate) static CHINESE_FONT_BYTES: &[u8] =
++    include_bytes!("../assets/fonts/NotoSansCJKsc-Regular.otf");
++
+ pub(crate) static DEFAULT_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/default.ttf");
+ 
+ fn log_missing_configured_font_once(requested_name: &str, fallback: Option<&Path>) {
+@@ -132,6 +137,7 @@ impl Default for TextStyle {
+ 
+ #[derive(Debug, Default)]
+ pub struct FontCache {
++    pub(crate) resource_language: crate::resource::ResourceLanguage,
+     layout_profile: crate::text_layout::TextLayoutProfile,
+     font: Option<FontArc>,
+     loaded_from: Option<PathBuf>,
+@@ -286,6 +292,7 @@ fn hhea_em_ascent_ratio<F: Font>(font: &F) -> f32 {
+ impl FontCache {
+     pub fn new() -> Self {
+         Self {
++            resource_language: Default::default(),
+             layout_profile: Default::default(),
+             font: None,
+             loaded_from: None,
+@@ -516,6 +523,15 @@ impl FontCache {
+         self.em_ascent_ratio = 0.0;
+         self.requested_name = normalized.clone();
+ 
++        if self.resource_language == crate::resource::ResourceLanguage::SimplifiedChinese
++            && self.install_font_face(
++                Path::new("embedded:NotoSansCJKsc-Regular"),
++                CHINESE_FONT_BYTES,
++                0,
++            )
++        {
++            return true;
++        }
+         let dirs = project_font_dirs(project_dir);
+ 
+         // A configured face is resolved before generic fallback.  Local game
+@@ -3447,3 +3463,25 @@ mod font_shadow_mode_tests {
+         assert_eq!(rgba, [167, 190, 216, 255]);
+     }
+ }
++
++#[cfg(test)]
++mod rewriteplus_font_tests {
++    use super::*;
++
++    #[test]
++    fn chinese_primary_has_visible_outlines_and_does_not_change_japanese_cache() {
++        let root = std::env::temp_dir().join("rewriteplus-font-empty");
++        let mut zh = FontCache::new();
++        zh.resource_language = crate::resource::ResourceLanguage::SimplifiedChinese;
++        assert!(zh.load_for_project_named(&root, "MS PGothic"));
++        let font = zh.font.as_ref().unwrap();
++        for ch in "简体中文游戏欢迎回来语音读档".chars() {
++            let id = font.glyph_id(ch);
++            assert_ne!(id.0, 0);
++            assert!(font.outline_glyph(id.with_scale(32.0)).is_some());
++        }
++        let mut ja = FontCache::new();
++        assert!(ja.load_for_project_named(&root, "MS PGothic"));
++        assert_ne!(ja.loaded_from(), zh.loaded_from());
++    }
++}
+diff --git a/crates/siglus_scene_vm/src/vm.rs b/crates/siglus_scene_vm/src/vm.rs
+index d77fc4a..579bbc7 100644
+--- a/crates/siglus_scene_vm/src/vm.rs
++++ b/crates/siglus_scene_vm/src/vm.rs
+@@ -1997,8 +1997,11 @@ impl<'a> SceneVm<'a> {
+         self.scene_name_resolve_cache.clear();
+         self.user_cmd_resolve_cache.clear();
+ 
+-        let scene_pck_path =
+-            crate::resource::find_scene_pck_path_for_append(&self.ctx.project_dir, &active_append)?;
++        let scene_pck_path = crate::resource::find_scene_pck_path_for_append_language(
++            &self.ctx.project_dir,
++            &active_append,
++            self.ctx.resource_language,
++        )?;
+ 
+         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+         {
+diff --git a/platform/ios/SiglusLauncher/Headers/siglus.h b/platform/ios/SiglusLauncher/Headers/siglus.h
+index 81b223e..21684b9 100644
+--- a/platform/ios/SiglusLauncher/Headers/siglus.h
++++ b/platform/ios/SiglusLauncher/Headers/siglus.h
+@@ -29,6 +29,13 @@ void *siglus_ios_create(
+     uint32_t surface_height,
+     double native_scale_factor,
+     const char *game_root_utf8);
++void *siglus_ios_create_localized(
++    void *ui_view,
++    uint32_t surface_width,
++    uint32_t surface_height,
++    double native_scale_factor,
++    const char *game_root_utf8,
++    const char *language_utf8);
+ void siglus_ios_resize_viewport(
+     void *handle,
+     uint32_t surface_width,
+@@ -45,7 +52,8 @@ void siglus_ios_set_native_messagebox_callback(
+ void siglus_ios_submit_messagebox_result(void *handle, uint64_t request_id, int64_t value);
+ int32_t siglus_ios_step(void *handle, uint32_t dt_ms);
+ void siglus_ios_resize(void *handle, uint32_t surface_width, uint32_t surface_height);
+-void siglus_ios_touch(void *handle, int32_t phase, double x_points, double y_points);
++// Logical game pixels. Phase 3 cancels the contact without a click.
++void siglus_ios_touch(void *handle, int32_t phase, double game_x, double game_y);
+ void siglus_ios_text_input(void *handle, const char *text_utf8);
+ void siglus_ios_ime_preedit(void *handle, const char *text_utf8, int32_t cursor_start, int32_t cursor_end);
+ void siglus_ios_destroy(void *handle);
+diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/ContentView.swift b/platform/ios/SiglusLauncher/SiglusLauncher/ContentView.swift
+index b132b36..d3b8f89 100644
+--- a/platform/ios/SiglusLauncher/SiglusLauncher/ContentView.swift
++++ b/platform/ios/SiglusLauncher/SiglusLauncher/ContentView.swift
+@@ -35,9 +35,9 @@ struct ContentView: View {
+             .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
+             .alert(isPresented: $library.showError) {
+                 Alert(
+-                    title: Text("Error"),
++                    title: Text("无法完成操作"),
+                     message: Text(library.errorMessage),
+-                    dismissButton: .default(Text("OK"))
++                    dismissButton: .default(Text("好"))
+                 )
+             }
+ 
+@@ -45,7 +45,7 @@ struct ContentView: View {
+                 Color.black.opacity(0.35).ignoresSafeArea()
+                 VStack(spacing: 12) {
+                     ProgressView()
+-                    Text(isLaunching ? "Launching…" : "Scanning…")
++                    Text(isLaunching ? "正在启动…" : "正在扫描…")
+                         .foregroundColor(.white)
+                 }
+                 .padding(18)
+@@ -69,7 +69,7 @@ struct ContentView: View {
+                 get: { library.notice.map { NoticeItem(text: $0) } },
+                 set: { if $0 == nil { library.notice = nil } }
+             )) { item in
+-                Alert(title: Text("Import"), message: Text(item.text), dismissButton: .default(Text("OK")))
++                Alert(title: Text("导入"), message: Text(item.text), dismissButton: .default(Text("好")))
+             }
+         )
+     }
+@@ -77,10 +77,10 @@ struct ContentView: View {
+     private var header: some View {
+         HStack(spacing: 10) {
+             VStack(alignment: .leading, spacing: 1) {
+-                Text("Games")
++                Text("游戏库")
+                     .font(.title2)
+                     .bold()
+-                Text("SiglusEngine · RealLive · AVG32 · UK2")
++                Text("轻点封面启动，点右下角菜单切换语言")
+                     .font(.caption2)
+                     .foregroundColor(.secondary)
+             }
+@@ -96,7 +96,7 @@ struct ContentView: View {
+             Button {
+                 showPicker = true
+             } label: {
+-                Label("Import", systemImage: "plus")
++                Label("导入", systemImage: "plus")
+             }
+         }
+         .padding(.horizontal, 14)
+@@ -109,22 +109,22 @@ struct ContentView: View {
+             Image(systemName: "square.stack.3d.up")
+                 .font(.system(size: 48))
+                 .foregroundColor(.secondary)
+-            Text("No games yet")
++            Text("还没有游戏")
+                 .font(.title3)
+                 .bold()
+-            Text("Tap Import to choose one or more game folders, or copy them into Files → On My iPhone → Siglus → siglus and tap refresh. SiglusEngine, RealLive, AVG32 and UK2 games are detected automatically.")
++            Text("将游戏文件夹放入“文件”中的“我的 iPhone → Rewrite+ → siglus”，然后轻点刷新。也可选择导入，复制完整游戏文件夹。")
+                 .font(.footnote)
+                 .foregroundColor(.secondary)
+                 .multilineTextAlignment(.center)
+                 .padding(.horizontal, 30)
+-            Button("Import Games") { showPicker = true }
++            Button("导入游戏") { showPicker = true }
+             Spacer()
+         }
+     }
+ 
+     private var unsupportedSection: some View {
+         VStack(alignment: .leading, spacing: 8) {
+-            Text("Not supported")
++            Text("暂不支持")
+                 .font(.headline)
+             ForEach(library.unsupported) { game in
+                 VStack(alignment: .leading, spacing: 2) {
+@@ -205,6 +205,7 @@ struct GameTileView: View {
+ 
+     let game: GameEntry
+     @Binding var isLaunching: Bool
++    @State private var confirmRemoval = false
+ 
+     var body: some View {
+         VStack(alignment: .leading, spacing: 0) {
+@@ -226,7 +227,7 @@ struct GameTileView: View {
+                     Text(game.title)
+                         .font(.system(size: 14, weight: .semibold))
+                         .lineLimit(1)
+-                    Text(game.nlsLabel ?? game.engineName)
++                    Text(game.hasChineseResources || game.resourceLanguage == "chs" ? game.resourceLanguageLabel : (game.nlsLabel ?? game.engineName))
+                         .font(.caption2)
+                         .foregroundColor(.secondary)
+                         .lineLimit(1)
+@@ -246,13 +247,28 @@ struct GameTileView: View {
+         }
+         .background(RoundedRectangle(cornerRadius: 12).fill(Color(UIColor.secondarySystemGroupedBackground)))
+         .contextMenu { tileMenu }
++        .alert(isPresented: $confirmRemoval) {
++            Alert(title: Text("删除游戏和存档？"), message: Text("此操作会删除游戏文件夹和其中的存档。"),
++                  primaryButton: .destructive(Text("删除")) { library.remove(game: game) },
++                  secondaryButton: .cancel(Text("取消")))
++        }
+     }
+ 
+     @ViewBuilder
+     private var tileMenu: some View {
+-        Button("Play") { play() }
++        Button("启动游戏") { play() }
++        if game.hasChineseResources || game.resourceLanguage == "chs" {
++            Menu("游戏语言") {
++                Button((game.resourceLanguage == "ja" ? "✓ " : "") + "日文原版") {
++                    library.setResourceLanguage("ja", for: game)
++                }
++                Button((game.resourceLanguage == "chs" ? "✓ " : "") + "简体中文") {
++                    library.setResourceLanguage("chs", for: game)
++                }
++            }
++        }
+         if !game.nlsOptions.isEmpty {
+-            Menu("Text Encoding") {
++            Menu("文字编码") {
+                 ForEach(game.nlsOptions, id: \.id) { option in
+                     Button((option.id == game.nls ? "✓ " : "") + option.label) {
+                         library.setNls(option.id, for: game)
+@@ -260,13 +276,13 @@ struct GameTileView: View {
+                 }
+             }
+         }
+-        Button("Delete") { library.remove(game: game) }
++        Button("删除游戏") { confirmRemoval = true }
+     }
+ 
+     private func play() {
+         isLaunching = true
+         DispatchQueue.main.async {
+-            library.launch(game: game)
++            if !library.launch(game: game) { isLaunching = false }
+         }
+     }
+ 
+diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift b/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift
+index 71c59a7..ff53d55 100644
+--- a/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift
++++ b/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift
+@@ -72,6 +72,8 @@ struct GameEntry: Identifiable, Codable, Equatable {
+     /// Text encoding for RealLive/AVG32/UK2 (nil for SiglusEngine).
+     var nls: String?
+     var nlsOptions: [NlsOption]
++    var resourceLanguage: String
++    var backedUpLanguages: [String]
+ 
+     init(
+         id: String,
+@@ -84,7 +86,9 @@ struct GameEntry: Identifiable, Codable, Equatable {
+         engineName: String = "SiglusEngine",
+         coverKind: String? = nil,
+         nls: String? = nil,
+-        nlsOptions: [NlsOption] = []
++        nlsOptions: [NlsOption] = [],
++        resourceLanguage: String = "ja",
++        backedUpLanguages: [String] = []
+     ) {
+         self.id = id
+         self.title = title
+@@ -97,11 +101,13 @@ struct GameEntry: Identifiable, Codable, Equatable {
+         self.coverKind = coverKind
+         self.nls = nls
+         self.nlsOptions = nlsOptions
++        self.resourceLanguage = resourceLanguage == "chs" ? "chs" : "ja"
++        self.backedUpLanguages = backedUpLanguages
+     }
+ 
+     enum CodingKeys: String, CodingKey {
+         case id, title, rootPath, addedAtUnix, lastPlayedAtUnix, coverPath
+-        case engine, engineName, coverKind, nls, nlsOptions
++        case engine, engineName, coverKind, nls, nlsOptions, resourceLanguage, backedUpLanguages
+     }
+ 
+     init(from decoder: Decoder) throws {
+@@ -117,10 +123,26 @@ struct GameEntry: Identifiable, Codable, Equatable {
+         coverKind = try c.decodeIfPresent(String.self, forKey: .coverKind)
+         nls = try c.decodeIfPresent(String.self, forKey: .nls)
+         nlsOptions = try c.decodeIfPresent([NlsOption].self, forKey: .nlsOptions) ?? []
++        resourceLanguage = (try c.decodeIfPresent(String.self, forKey: .resourceLanguage)) == "chs" ? "chs" : "ja"
++        backedUpLanguages = try c.decodeIfPresent([String].self, forKey: .backedUpLanguages) ?? []
+     }
+ 
+     var isSiglus: Bool { engine == "siglus" }
+ 
++    var hasChineseResources: Bool {
++        guard isSiglus else { return false }
++        let root = URL(fileURLWithPath: rootPath, isDirectory: true)
++        return ["Gameexe.chs", "Scene.chs"].allSatisfy { name in
++            let file = root.appendingPathComponent(name)
++            guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
++            return info.isRegularFile == true && (info.fileSize ?? 0) > 0
++        }
++    }
++
++    var resourceLanguageLabel: String {
++        resourceLanguage == "chs" ? "简体中文" : "日本語"
++    }
++
+     var nlsLabel: String? {
+         guard let nls else { return nil }
+         return nlsOptions.first(where: { $0.id == nls })?.label ?? nls
+@@ -230,17 +252,23 @@ final class GameLibrary: ObservableObject {
+ 
+     private func applyScan(_ probes: [ProbedGame], previous: [GameEntry], announceNew: Bool) {
+         let savedById = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
++        // iOS can change the data-container UUID on an in-place update.
++        func relativeRoot(_ path: String) -> String {
++            path.components(separatedBy: "/Documents/siglus/").last ?? path
++        }
+         let now = Int64(Date().timeIntervalSince1970)
+         var out: [GameEntry] = []
+         var skipped: [UnsupportedGame] = []
+         var added: [String] = []
+         for probe in probes {
+             guard probe.supported else {
+-                skipped.append(UnsupportedGame(path: probe.root, title: probe.title, reason: probe.unsupported_reason ?? "Unsupported engine"))
++                skipped.append(UnsupportedGame(path: probe.root, title: probe.title, reason: probe.unsupported_reason ?? "不支持的引擎"))
+                 continue
+             }
+             let id = probe.id ?? stableId(for: probe.root)
+-            let saved = savedById[id]
++            let saved = savedById[id] ?? previous.first {
++                $0.engine == probe.engine && relativeRoot($0.rootPath) == relativeRoot(probe.root)
++            }
+             var entry = GameEntry(
+                 id: id,
+                 title: probe.title,
+@@ -252,8 +280,11 @@ final class GameLibrary: ObservableObject {
+                 engineName: probe.engine_name ?? probe.engine,
+                 coverKind: probe.cover_kind,
+                 nls: probe.nls,
+-                nlsOptions: probe.nls_options ?? []
++                nlsOptions: probe.nls_options ?? [],
++                resourceLanguage: saved?.resourceLanguage ?? "ja",
++                backedUpLanguages: saved?.backedUpLanguages ?? []
+             )
++            if saved == nil && entry.hasChineseResources { entry.resourceLanguage = "chs" }
+             if let savedNls = saved?.nls, entry.nlsOptions.contains(where: { $0.id == savedNls }) {
+                 entry.nls = savedNls
+                 if savedNls != probe.nls { refreshTitle(&entry) }
+@@ -278,15 +309,15 @@ final class GameLibrary: ObservableObject {
+         if announceNew {
+             var lines: [String] = []
+             if !added.isEmpty {
+-                lines.append("Added: " + added.joined(separator: ", "))
++                lines.append("已添加 " + added.joined(separator: ", "))
+             }
+             for game in skipped {
+-                lines.append("Not supported: \(game.title) — \(game.reason)")
++                lines.append("暂不支持 \(game.title) — \(game.reason)")
+             }
+             if lines.isEmpty {
+                 lines.append(probes.isEmpty
+-                    ? "No game was found. Each game needs its own folder with its files (Gameexe.ini, Scene.pck, SEEN.TXT or UK2.CFG)."
+-                    : "No new games.")
++                    ? "未找到游戏。请将完整游戏目录放到“文件”中的 siglus 文件夹，再刷新。"
++                    : "没有新游戏。")
+             }
+             notice = lines.joined(separator: "\n\n")
+         }
+@@ -327,7 +358,7 @@ final class GameLibrary: ObservableObject {
+             }
+             DispatchQueue.main.async {
+                 if !failures.isEmpty {
+-                    self.showError("Some folders could not be copied:\n" + failures.joined(separator: "\n"))
++                    self.showError("以下文件夹无法复制\n" + failures.joined(separator: "\n"))
+                 }
+                 self.rescanFromDocuments(announceNew: true)
+             }
+@@ -341,6 +372,16 @@ final class GameLibrary: ObservableObject {
+         save()
+     }
+ 
++    func setResourceLanguage(_ language: String, for game: GameEntry) {
++        guard let idx = games.firstIndex(where: { $0.id == game.id }) else { return }
++        guard language != "chs" || games[idx].hasChineseResources else {
++            showError("请将 Gameexe.chs 和 Scene.chs 放入原游戏目录，然后刷新游戏库。")
++            return
++        }
++        games[idx].resourceLanguage = language == "chs" ? "chs" : "ja"
++        save()
++    }
++
+     func remove(game: GameEntry) {
+         // Remove from library and delete the game folder (Documents/siglus/...)
+         games.removeAll { $0.id == game.id }
+@@ -352,13 +393,34 @@ final class GameLibrary: ObservableObject {
+     }
+ 
+     // MARK: - Launch
+-    func launch(game: GameEntry) {
+-        if let idx = games.firstIndex(where: { $0.id == game.id }) {
+-            games[idx].lastPlayedAtUnix = Int64(Date().timeIntervalSince1970)
+-            save()
++    @discardableResult
++    func launch(game: GameEntry) -> Bool {
++        guard let idx = games.firstIndex(where: { $0.id == game.id }) else { return false }
++        let entry = games[idx]
++        if entry.resourceLanguage == "chs" && !entry.hasChineseResources {
++            showError("中文资源缺失或为空。请检查 Gameexe.chs 与 Scene.chs，或在游戏语言中选择日文原版。")
++            return false
+         }
+-        // Present the in-app player (SwiftUI owns the main loop).
+-        activeGame = game
++        if entry.hasChineseResources && !entry.backedUpLanguages.contains(entry.resourceLanguage) {
++            let root = URL(fileURLWithPath: entry.rootPath, isDirectory: true)
++            let saves = root.appendingPathComponent("savedata", isDirectory: true)
++            if fm.fileExists(atPath: saves.path) {
++                let backups = documentsDir.appendingPathComponent("RewritePLUS-Backups", isDirectory: true)
++                let target = backups.appendingPathComponent("before-\(entry.resourceLanguage)-\(UUID().uuidString)", isDirectory: true)
++                do {
++                    try fm.createDirectory(at: backups, withIntermediateDirectories: true)
++                    try fm.copyItem(at: saves, to: target)
++                } catch {
++                    showError("未能备份存档，已暂停启动。请检查剩余空间。\n\(error.localizedDescription)")
++                    return false
++                }
++            }
++            games[idx].backedUpLanguages.append(entry.resourceLanguage)
++        }
++        games[idx].lastPlayedAtUnix = Int64(Date().timeIntervalSince1970)
++        save()
++        activeGame = games[idx]
++        return true
+     }
+ 
+     // MARK: - Helpers
+diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift
+index daa54b5..629ab45 100644
+--- a/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift
++++ b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift
+@@ -4,13 +4,14 @@ import QuartzCore
+ 
+ // MARK: - Rust FFI (iOS host-mode)
+ 
+-@_silgen_name("siglus_ios_create")
+-private func siglus_ios_create(
++@_silgen_name("siglus_ios_create_localized")
++private func siglus_ios_create_localized(
+     _ uiView: UnsafeMutableRawPointer,
+     _ widthPx: UInt32,
+     _ heightPx: UInt32,
+     _ nativeScaleFactor: Double,
+-    _ gameRootUtf8: UnsafePointer<CChar>
++    _ gameRootUtf8: UnsafePointer<CChar>,
++    _ languageUtf8: UnsafePointer<CChar>
+ ) -> UnsafeMutableRawPointer?
+ 
+ @_silgen_name("siglus_ios_step")
+@@ -41,7 +42,7 @@ private func siglus_ios_logical_size(
+ private func siglus_ios_destroy(_ handle: UnsafeMutableRawPointer?) -> Void
+ 
+ @_silgen_name("siglus_ios_touch")
+-private func siglus_ios_touch(_ handle: UnsafeMutableRawPointer?, _ phase: Int32, _ xPoints: Double, _ yPoints: Double) -> Void
++private func siglus_ios_touch(_ handle: UnsafeMutableRawPointer?, _ phase: Int32, _ gameX: Double, _ gameY: Double) -> Void
+ 
+ typealias SiglusMessageboxCallback = @convention(c) (
+     UnsafeMutableRawPointer?,
+@@ -93,8 +94,7 @@ func siglus_ios_messagebox_callback(
+ final class SiglusMetalView: UIView {
+     override class var layerClass: AnyClass { CAMetalLayer.self }
+ 
+-    // phase: 0 began, 1 moved, 2 ended, 3 cancelled
+-    var onTouch: ((Int32, Double, Double) -> Void)?
++    var onTouch: ((SiglusTouchInput.Phase, CGPoint) -> Void)?
+     override init(frame: CGRect) {
+         super.init(frame: frame)
+         isOpaque = true
+@@ -124,26 +124,28 @@ final class SiglusMetalView: UIView {
+         }
+     }
+ 
+-    private func send(_ phase: Int32, _ touches: Set<UITouch>) {
++    private func send(_ phase: SiglusTouchInput.Phase, _ touches: Set<UITouch>) {
+         guard let t = touches.first else { return }
+-        let p = t.location(in: self) // points
+-        onTouch?(phase, Double(p.x), Double(p.y))
++        onTouch?(phase, t.location(in: self))
+     }
+ 
+-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { send(0, touches) }
+-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { send(1, touches) }
+-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { send(2, touches) }
+-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { send(3, touches) }
++    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { send(.began, touches) }
++    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { send(.moved, touches) }
++    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { send(.ended, touches) }
++    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { send(.cancelled, touches) }
+ }
+ 
+ // MARK: - UIViewController that owns the engine + CADisplayLink
+ 
+ final class SiglusPlayerViewController: UIViewController {
+     private let gameRoot: String
++    private let gameLanguage: String
+     private let onExit: () -> Void
+ 
+     private var metalView: SiglusMetalView { view as! SiglusMetalView }
+ 
++    private var touchInput = SiglusTouchInput()
++    private var creationFailed = false
+     private var handle: UnsafeMutableRawPointer? = nil
+     private var displayLink: CADisplayLink? = nil
+     private var lastTimestamp: CFTimeInterval? = nil
+@@ -154,8 +156,9 @@ final class SiglusPlayerViewController: UIViewController {
+     private var viewportPx: (UInt32, UInt32, UInt32, UInt32) = (0, 0, 1, 1)
+     private var viewportPoints: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+ 
+-    init(gameRoot: String, onExit: @escaping () -> Void) {
++    init(gameRoot: String, gameLanguage: String, onExit: @escaping () -> Void) {
+         self.gameRoot = gameRoot
++        self.gameLanguage = gameLanguage == "chs" ? "chs" : "ja"
+         self.onExit = onExit
+         super.init(nibName: nil, bundle: nil)
+         modalPresentationStyle = .fullScreen
+@@ -173,12 +176,14 @@ final class SiglusPlayerViewController: UIViewController {
+         super.viewDidLoad()
+         view.backgroundColor = .black
+ 
+-        metalView.onTouch = { [weak self] phase, x, y in
+-            guard let self = self else { return }
+-            guard let h = self.handle else { return }
+-            let gamePoint = self.mapPointToGame(x: x, y: y)
+-            siglus_ios_touch(h, phase, gamePoint.x, gamePoint.y)
++        metalView.onTouch = { [weak self] phase, point in
++            guard let self, self.handle != nil, self.displayLink != nil,
++                  self.presentedViewController == nil,
++                  UIApplication.shared.applicationState == .active else { return }
++            self.touchInput.receive(phase, at: point, viewport: self.viewportPoints, logical: self.logicalSize)
+         }
++        NotificationCenter.default.addObserver(self, selector: #selector(cancelTouches),
++                                              name: UIApplication.willResignActiveNotification, object: nil)
+     }
+ 
+     override func viewDidLayoutSubviews() {
+@@ -222,6 +227,7 @@ final class SiglusPlayerViewController: UIViewController {
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        cancelTouches()
+         stopDisplayLink()
+     }
+ 
+@@ -235,28 +241,34 @@ final class SiglusPlayerViewController: UIViewController {
+     }
+ 
+     private func createEngineIfNeeded(wPx: UInt32, hPx: UInt32, scale: Double) {
++        guard !creationFailed else { return }
+         let viewPtr = UnsafeMutableRawPointer(Unmanaged.passUnretained(metalView).toOpaque())
+ 
+-        gameRoot.withCString { gameC in
+-            let hnd = siglus_ios_create(viewPtr, wPx, hPx, scale, gameC)
+-            self.handle = hnd
+-            if hnd != nil {
+-                var lw: UInt32 = 1280
+-                var lh: UInt32 = 720
+-                siglus_ios_logical_size(hnd, &lw, &lh)
+-                self.logicalSize = (max(1, lw), max(1, lh))
+-                self.recomputeViewport(wPx: wPx, hPx: hPx, scale: scale, reason: "create")
+-                siglus_ios_resize_viewport(hnd, wPx, hPx, self.viewportPx.0, self.viewportPx.1, self.viewportPx.2, self.viewportPx.3)
+-                let userData = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
+-                siglus_ios_set_native_messagebox_callback(hnd, siglus_ios_messagebox_callback, userData)
++        handle = gameRoot.withCString { gameC in
++            gameLanguage.withCString { languageC in
++                siglus_ios_create_localized(viewPtr, wPx, hPx, scale, gameC, languageC)
+             }
+-            self.lastDrawableSizePx = (wPx, hPx)
+-            self.lastScale = scale
+         }
+-
+-        if handle == nil {
+-            onExit()
++        guard let hnd = handle else {
++            creationFailed = true
++            let message = gameLanguage == "chs"
++                ? "无法加载中文游戏。请检查同一目录内的 Gameexe.chs、Scene.chs 和原版资源。"
++                : "无法启动游戏，请检查游戏文件是否完整。"
++            let alert = UIAlertController(title: "启动失败", message: message, preferredStyle: .alert)
++            alert.addAction(UIAlertAction(title: "返回游戏库", style: .default) { [weak self] _ in self?.onExit() })
++            DispatchQueue.main.async { [weak self] in self?.present(alert, animated: true) }
++            return
+         }
++        var lw: UInt32 = 1280
++        var lh: UInt32 = 720
++        siglus_ios_logical_size(hnd, &lw, &lh)
++        logicalSize = (max(1, lw), max(1, lh))
++        recomputeViewport(wPx: wPx, hPx: hPx, scale: scale, reason: "create")
++        siglus_ios_resize_viewport(hnd, wPx, hPx, viewportPx.0, viewportPx.1, viewportPx.2, viewportPx.3)
++        let userData = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
++        siglus_ios_set_native_messagebox_callback(hnd, siglus_ios_messagebox_callback, userData)
++        lastDrawableSizePx = (wPx, hPx)
++        lastScale = scale
+     }
+ 
+     private func recomputeViewport(wPx: UInt32, hPx: UInt32, scale: Double, reason: String) {
+@@ -269,6 +281,7 @@ final class SiglusPlayerViewController: UIViewController {
+         let vh = UInt32(max(1.0, min(sh, (lh * fit).rounded())))
+         let vx = (max(1, wPx) - vw) / 2
+         let vy = (max(1, hPx) - vh) / 2
++        if (vx, vy, vw, vh) != viewportPx || scale != lastScale { cancelTouches() }
+         viewportPx = (vx, vy, vw, vh)
+         viewportPoints = CGRect(
+             x: CGFloat(Double(vx) / max(scale, 1.0)),
+@@ -279,11 +292,10 @@ final class SiglusPlayerViewController: UIViewController {
+         logViewport(reason: reason, wPx: wPx, hPx: hPx, scale: scale)
+     }
+ 
+-    private func mapPointToGame(x: Double, y: Double) -> (x: Double, y: Double) {
+-        let rect = viewportPoints
+-        let gx = (x - Double(rect.minX)) * Double(logicalSize.0) / max(Double(rect.width), 1.0)
+-        let gy = (y - Double(rect.minY)) * Double(logicalSize.1) / max(Double(rect.height), 1.0)
+-        return (gx, gy)
++    @objc private func cancelTouches() {
++        if let event = touchInput.reset(), let handle {
++            siglus_ios_touch(handle, event.phase.rawValue, Double(event.point.x), Double(event.point.y))
++        }
+     }
+ 
+     private func logViewport(reason: String, wPx: UInt32, hPx: UInt32, scale: Double) {
+@@ -329,6 +341,9 @@ final class SiglusPlayerViewController: UIViewController {
+         let clamped = min(max(dtSec, 0.0), 0.2)
+         let dtMs = UInt32((clamped * 1000.0).rounded(.toNearestOrAwayFromZero))
+ 
++        if let event = touchInput.nextFrame() {
++            siglus_ios_touch(handle, event.phase.rawValue, Double(event.point.x), Double(event.point.y))
++        }
+         let status = siglus_ios_step(handle, dtMs)
+         if status == 1 {
+             print("[SIGLUS_IOS_STATUS] swift engine requested exit; returning to launcher")
+@@ -343,39 +358,40 @@ final class SiglusPlayerViewController: UIViewController {
+         guard let handle else {
+             return
+         }
++        cancelTouches()
+         let alert = UIAlertController(title: title.isEmpty ? "Siglus" : title, message: message, preferredStyle: .alert)
+ 
+         switch kind {
+         case 0:
+-            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
++            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 0)
+             })
+         case 1:
+-            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
++            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 0)
+             })
+-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
++            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 1)
+             })
+         case 2:
+-            alert.addAction(UIAlertAction(title: "Yes", style: .default) { _ in
++            alert.addAction(UIAlertAction(title: "是", style: .default) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 0)
+             })
+-            alert.addAction(UIAlertAction(title: "No", style: .cancel) { _ in
++            alert.addAction(UIAlertAction(title: "否", style: .cancel) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 1)
+             })
+         case 3:
+-            alert.addAction(UIAlertAction(title: "Yes", style: .default) { _ in
++            alert.addAction(UIAlertAction(title: "是", style: .default) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 0)
+             })
+-            alert.addAction(UIAlertAction(title: "No", style: .default) { _ in
++            alert.addAction(UIAlertAction(title: "否", style: .default) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 1)
+             })
+-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
++            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 2)
+             })
+         default:
+-            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
++            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
+                 siglus_ios_submit_messagebox_result(handle, requestId, 0)
+             })
+         }
+@@ -402,10 +418,11 @@ final class SiglusPlayerViewController: UIViewController {
+ 
+ struct SiglusPlayerContainer: UIViewControllerRepresentable {
+     let gameRoot: String
++    let gameLanguage: String
+     let onExit: () -> Void
+ 
+     func makeUIViewController(context: Context) -> SiglusPlayerViewController {
+-        SiglusPlayerViewController(gameRoot: gameRoot, onExit: onExit)
++        SiglusPlayerViewController(gameRoot: gameRoot, gameLanguage: gameLanguage, onExit: onExit)
+     }
+ 
+     func updateUIViewController(_ uiViewController: SiglusPlayerViewController, context: Context) {
+@@ -418,8 +435,17 @@ struct SiglusPlayerScreen: View {
+     let game: GameEntry
+ 
+     var body: some View {
++        if #available(iOS 16.0, *) {
++            player.defersSystemGestures(on: .bottom)
++        } else {
++            player
++        }
++    }
++
++    private var player: some View {
+         SiglusPlayerContainer(
+             gameRoot: game.rootPath,
++            gameLanguage: game.resourceLanguage,
+             onExit: {
+                 DispatchQueue.main.async {
+                     library.activeGame = nil
+diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/SiglusTouchInput.swift b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusTouchInput.swift
+new file mode 100644
+index 0000000..a52c744
+--- /dev/null
++++ b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusTouchInput.swift
+@@ -0,0 +1,84 @@
++import CoreGraphics
++
++/// UIKit may deliver a whole tap between two VM steps. Keep distinct gestures
++/// in order, coalesce drag samples, and expose at most one edge per step.
++struct SiglusTouchInput {
++    enum Phase: Int32 { case began, moved, ended, cancelled }
++
++    struct Event {
++        let phase: Phase
++        let point: CGPoint
++    }
++
++    private struct Contact {
++        let origin: CGPoint       // UIKit points, independent of screen scale
++        let start: CGPoint        // logical game coordinates
++        var latest: CGPoint
++        var dragging = false
++        var ended = false
++        var cancelled = false
++    }
++
++    private var contacts: [Contact] = []
++    private var pressedAt: CGPoint?
++    private static let slop: CGFloat = 4
++
++    mutating func receive(_ phase: Phase, at point: CGPoint, viewport: CGRect, logical: (UInt32, UInt32)) {
++        if phase == .began {
++            guard contacts.last?.ended != false,
++                  let start = Self.map(point, viewport, logical) else { return }
++            contacts.append(Contact(origin: point, start: start, latest: start))
++            return
++        }
++        guard let index = contacts.indices.last, !contacts[index].ended else { return }
++        guard phase != .cancelled, let mapped = Self.map(point, viewport, logical) else {
++            // A gesture that leaves the picture must not click an edge button.
++            if index == 0 && pressedAt != nil {
++                contacts[index].ended = true
++                contacts[index].cancelled = true
++            } else {
++                contacts.removeLast()
++            }
++            return
++        }
++        let dx = point.x - contacts[index].origin.x
++        let dy = point.y - contacts[index].origin.y
++        if dx * dx + dy * dy > Self.slop * Self.slop {
++            contacts[index].dragging = true
++        }
++        if contacts[index].dragging { contacts[index].latest = mapped }
++        contacts[index].ended = phase == .ended
++    }
++
++    private static func map(_ p: CGPoint, _ rect: CGRect, _ logical: (UInt32, UInt32)) -> CGPoint? {
++        guard !rect.isEmpty, logical.0 > 0, logical.1 > 0,
++              p.x >= rect.minX, p.y >= rect.minY, p.x < rect.maxX, p.y < rect.maxY else { return nil }
++        let width = CGFloat(logical.0), height = CGFloat(logical.1)
++        // The VM rounds to the nearest pixel. Keep the last half pixel in bounds.
++        return CGPoint(x: min(width - 1, (p.x - rect.minX) * width / rect.width),
++                       y: min(height - 1, (p.y - rect.minY) * height / rect.height))
++    }
++
++    mutating func nextFrame() -> Event? {
++        guard let contact = contacts.first else { return nil }
++        guard let last = pressedAt else {
++            pressedAt = contact.start
++            return Event(phase: .began, point: contact.start)
++        }
++        if !contact.cancelled && last != contact.latest {
++            pressedAt = contact.latest
++            return Event(phase: .moved, point: contact.latest)
++        }
++        guard contact.ended else { return nil }
++        contacts.removeFirst()
++        pressedAt = nil
++        return Event(phase: contact.cancelled ? .cancelled : .ended, point: last)
++    }
++
++    mutating func reset() -> Event? {
++        contacts.removeAll(keepingCapacity: true)
++        guard let last = pressedAt else { return nil }
++        pressedAt = nil
++        return Event(phase: .cancelled, point: last)
++    }
++}

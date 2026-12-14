@@ -1,0 +1,91 @@
+# Machine-readable Galgame porting descriptor (schema v1).
+# UNQUALIFIED scaffold: the pcrecomp fields below are generator defaults.
+# No PE translation was attempted. A native candidate is under investigation;
+# do not select engine_native until the edition and capability manifest pass.
+# Both config resources decode as UTF-16LE and declare 1280x720; scene text,
+# media decoders, timing, save compatibility and quick bindings remain unverified.
+# CI native-candidate builds an upstream engine probe, not this GalPort shell.
+schema_version = 1
+project_slug = "siglus_rewriteplus"
+game_id = "rewriteplus"
+app_id = "org.galport.rewriteplus"
+display_title = "Rewrite+"
+pref_dir_name = "siglus_rewriteplus_rewriteplus"
+save_subpath = "savedata"
+
+[entry]
+exe_name = "Rewrite+汉化版.exe"
+logic_width = 1280
+logic_height = 720
+text_encoding = "unknown"
+engine_family = "siglus_rewriteplus"
+route = "checked_static_recomp"
+
+[engine]
+route = "pcrecomp"
+family = "siglus_rewriteplus"
+
+[capabilities]
+has_audio_video = true
+has_voice = true
+has_save_system = true
+# Disable unvalidated shell controls until a native bridge and device gates exist.
+has_mobile_launcher = false
+dialogue_font_scale = false
+gdi_dialogue_scale = false
+urgent_save_flush = false
+qa_auto = false
+qa_skip = false
+qa_confirm = false
+qa_context_menu = false
+qa_save = false
+qa_load = false
+qa_settings = false
+qa_return_title = false
+qa_quit_game = false
+
+[media]
+required_ffmpeg_decoders = []
+archive_formats = []
+
+[targets]
+platforms = ["macos-arm64", "android-arm64-v8a", "ios-arm64"]
+android_page_size_bytes = 16384
+
+[launcher]
+style = "cute_scrapbook"
+show_hd_hero = true
+dialogue_size_choices = [100, 115, 130]
+fps_modes = [60, 30]
+low_end_device_optimizations = true
+show_quick_bar_default = true
+# Same imported folder; opt in only after validating both native entry paths and save compatibility.
+# Add both EXEs (name, bytes, sha256) to both mobile profiles before syncing.
+original_ja_exe = ""
+pack_key_material = "gp-offline-pack-v1:rewriteplus"
+pack_tag_domain = "gp-pak-tag-v1:"
+features = ["import_folder", "import_encrypted_pak", "export_save_zip", "restore_save_zip"]
+
+[save_backup]
+save_roots = ["savedata"]
+save_root_files = []
+archive_encoding = "auto"
+
+[touch]
+single_tap = "lmb"
+two_finger_tap = "rmb"
+vertical_drag = "mouse_wheel"
+swipe_left_action = "save"
+swipe_right_action = "load"
+
+[quick_bar]
+collapsible_top_right = true
+launcher_visibility_toggle = true
+actions = ["auto", "skip", "confirm", "context_menu", "save", "load", "settings", "return_title", "quit_game"]
+auto_key = "A"
+skip_key = "Left Ctrl"
+confirm_key = "Return"
+save_key = "S"
+load_key = "L"
+settings_key = "O"
+return_title_key = "T"

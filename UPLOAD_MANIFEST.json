@@ -1,0 +1,127 @@
+[
+  {
+    "path": ".github/workflows/native-candidate.yml",
+    "bytes": 5649,
+    "sha256": "dd91493509d43c5f6f1bb23021e4cf94db39131495d1b1cc0b009d593e1b56bc"
+  },
+  {
+    "path": "README.md",
+    "bytes": 5819,
+    "sha256": "4ce14542d376a293d0b166f9687a90e105faffcf9654dc5546a3295fb1c152f3"
+  },
+  {
+    "path": "LICENSE",
+    "bytes": 16725,
+    "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
+  },
+  {
+    "path": "licenses/GalPort-MIT.txt",
+    "bytes": 1060,
+    "sha256": "364acb2ed8999edf8496e98cea1f21c624163fc053167a7ef9cdfc5ec98a42ff"
+  },
+  {
+    "path": "licenses/Noto-OFL.txt",
+    "bytes": 4301,
+    "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+  },
+  {
+    "path": ".gitignore",
+    "bytes": 578,
+    "sha256": "a114b8388bc8cc1b6952c8b1997bc367def5df130dcb702133a12e3d6b3fd63e"
+  },
+  {
+    "path": "game.toml",
+    "bytes": 2696,
+    "sha256": "9b75e18785c8e226ecf2eb4d534f2e900026dd943d113023b90b4f7e1595195e"
+  },
+  {
+    "path": "config/native-candidate.lock.json",
+    "bytes": 729,
+    "sha256": "95d8dd1b869f73ceb444aeb3ec4c93934af1e3aacdd15383dda1294cd08a5c22"
+  },
+  {
+    "path": ".gitattributes",
+    "bytes": 62,
+    "sha256": "5c539f554a749705e512a5ebe611c275915226d3e51a0dd9e41ea241c1d952c0"
+  },
+  {
+    "path": "config/ios-chinese.lock.json",
+    "bytes": 555,
+    "sha256": "f0d939a47fd7101f27bdebb2ceb158494e28952c788eeb5a037667216c1d593f"
+  },
+  {
+    "path": "patches/ios-chinese-resources.patch",
+    "bytes": 98543,
+    "sha256": "6bbaac3686c2ab6d7b002191f0056d37ce3bf488ccfed8cba227c5ffcc159939"
+  },
+  {
+    "path": "scripts/ci/apply_ios.py",
+    "bytes": 2909,
+    "sha256": "674147af86d567ab776a67d08c2cb262966a440d9c027d5245b51aef799ebf9e"
+  },
+  {
+    "path": "scripts/ci/check_resources.rs",
+    "bytes": 5511,
+    "sha256": "2c31c017147c9fab57f0f4120897b44a3f362777085b17a1d5dc91502e9ce3ff"
+  },
+  {
+    "path": "scripts/ci/test_ios_library.py",
+    "bytes": 3614,
+    "sha256": "9e03423b6b0192429db05665a723ac8c8741e27fa52eee4ccaa44cecb8011929"
+  },
+  {
+    "path": "scripts/ci/test_ios_touch.swift",
+    "bytes": 2970,
+    "sha256": "4b688007661b4952aba5c2f13f01ff430c79eea15557f8612e305f6bd642d5d7"
+  },
+  {
+    "path": "config/perf_policy.toml",
+    "bytes": 2870,
+    "sha256": "ef3e9a4f624228934e98ea6bb9e9ee049031006fb009f4a93a2a00fb76bf3e8f"
+  },
+  {
+    "path": "docs/CANDIDATE_NOTICE.txt",
+    "bytes": 1021,
+    "sha256": "9f6aa929c8674acc884adaad746c48426ec6858e13ea91bf6047dfaec0e817b9"
+  },
+  {
+    "path": "docs/CI_BUILD.md",
+    "bytes": 5030,
+    "sha256": "8350c1a5e86a3730037f4bb660760c4b4e49e7e745b81dedece3b92e5a981c53"
+  },
+  {
+    "path": "docs/DEVICE_ACCEPTANCE.md",
+    "bytes": 2946,
+    "sha256": "adf7fd266dc61d9a4d608937dfc7a10bc0b5901cfca78cfe6ec606fb08d5ed42"
+  },
+  {
+    "path": "scripts/ci/fetch_engine.py",
+    "bytes": 2768,
+    "sha256": "b9111560010f685624ee3f26297fe768f20849b89c4f1bfc93dec04897746729"
+  },
+  {
+    "path": "scripts/ci/setup.sh",
+    "bytes": 1415,
+    "sha256": "9f1ad75278b43e30f4e7e07f46a9299690c9f230f4df59915268ab3a9ac14ebc"
+  },
+  {
+    "path": "scripts/ci/build.sh",
+    "bytes": 8134,
+    "sha256": "22c06c17bf243f42494a69786ff5807cb7bfe95f9ff6d9e1523e2f82e015bd8b"
+  },
+  {
+    "path": "scripts/ci/inspect_artifact.py",
+    "bytes": 6919,
+    "sha256": "cbcee405a55cc7685fa6d4f94a56d04f2c8dc0d0afdf807903d7c76444a065bd"
+  },
+  {
+    "path": "scripts/ci/record_result.py",
+    "bytes": 3345,
+    "sha256": "8418119f12e665cd61015217d9fbb803fe87f818c4df4c8300e84568b21ca9b8"
+  },
+  {
+    "path": "scripts/ci/prepare_upload.py",
+    "bytes": 2256,
+    "sha256": "61ceb3deb8474bde90eeb6e4b66744323525dedb8c215bfdaafdaa27d66562f0"
+  }
+]

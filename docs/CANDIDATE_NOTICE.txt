@@ -1,0 +1,17 @@
+Rewrite+ for iOS - source and build information
+
+Source and build instructions: https://github.com/Flygeon/RewritePLUS-iOS
+Upstream source: https://github.com/xmoezzz/siglus_rs/tree/04deac3433ded8b9847eb930cbdcf8249e2e39b5
+The exact archive URL and digest are in SOURCE_ID.json. The iOS and Windows
+checker builds use ios-chinese-resources.patch and the fonts pinned in
+IOS_ADAPTER.json. See scripts/ci/apply_ios.py in the source repository.
+The macOS and Android probes use the Noto JP fallback without the iOS patch.
+The Android application ID adjustment is in scripts/ci/build.sh.
+
+Source code is available under MPL-2.0. See LICENSE-MPL-2.0. Noto Sans CJK
+is distributed under SIL OFL 1.1. See Noto-OFL.txt and the font metadata.
+Keep applicable third-party notices with redistributed builds.
+
+Supply your own game files and translations. Back up savedata outside the
+app before upgrading or testing saves across languages. Builds are unsigned.
+Check SHA256SUMS and the build reports before use. Test on your device.

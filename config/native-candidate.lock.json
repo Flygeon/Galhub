@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "role": "engine_candidate_only",
+  "repository": "https://github.com/xmoezzz/siglus_rs",
+  "commit": "04deac3433ded8b9847eb930cbdcf8249e2e39b5",
+  "archive_url": "https://codeload.github.com/xmoezzz/siglus_rs/zip/04deac3433ded8b9847eb930cbdcf8249e2e39b5",
+  "archive_sha256": "172eb5c9ef9d5c3f74582a7e8a35ccb38e64941ca193f30737611a75ce51b3b4",
+  "license": "MPL-2.0",
+  "rust_toolchain": "1.100.1",
+  "cargo_ndk": "4.1.2",
+  "android_ndk": "28.2.13676358",
+  "android_compile_sdk": "36",
+  "android_build_tools": "36.0.0",
+  "android_cmake": "3.22.1",
+  "ios_minimum_declared_by_upstream": "14.0",
+  "game_compatibility": "NOT_RUN",
+  "galport_shell_integration": "NOT_RUN",
+  "release_ready": false
+}
