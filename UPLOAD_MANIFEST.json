@@ -1,8 +1,8 @@
 [
   {
     "path": ".github/workflows/native-candidate.yml",
-    "bytes": 5649,
-    "sha256": "dd91493509d43c5f6f1bb23021e4cf94db39131495d1b1cc0b009d593e1b56bc"
+    "bytes": 5037,
+    "sha256": "3eb065f88df4752fa1b75e78608f9065da054d5ecec966eed270d8529927a601"
   },
   {
     "path": "README.md",
@@ -86,8 +86,8 @@
   },
   {
     "path": "docs/CI_BUILD.md",
-    "bytes": 5030,
-    "sha256": "8350c1a5e86a3730037f4bb660760c4b4e49e7e745b81dedece3b92e5a981c53"
+    "bytes": 5016,
+    "sha256": "b5fb28690763acd1a7feb5474959f7ccf52833f5c00a547efde50da87989281d"
   },
   {
     "path": "docs/DEVICE_ACCEPTANCE.md",

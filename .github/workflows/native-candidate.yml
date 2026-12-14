@@ -27,14 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: ios
-            runner: macos-15
-          - target: macos
-            runner: macos-15
-          - target: android
-            runner: ubuntu-24.04
-    runs-on: ${{ matrix.runner }}
+        target: ${{ fromJSON(inputs.target == 'all' && '["ios","macos","android"]' || format('[{0}]', toJSON(inputs.target))) }}
+    runs-on: ${{ matrix.target == 'android' && 'ubuntu-24.04' || 'macos-15' }}
     timeout-minutes: 120
     defaults:
       run:
@@ -47,51 +41,45 @@ jobs:
       BUILD_TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout build recipes only
-        if: inputs.target == 'all' || inputs.target == matrix.target
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
       - name: Setup Python used by evidence scripts
-        if: inputs.target == 'all' || inputs.target == matrix.target
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
 
       - name: Fetch and verify pinned engine source
-        if: inputs.target == 'all' || inputs.target == matrix.target
         run: python3 scripts/ci/fetch_engine.py --dest "$RUNNER_TEMP/siglus-candidate"
 
       - name: Install open fonts and apply the Chinese adapter on iOS
-        if: inputs.target == 'all' || inputs.target == matrix.target
         run: |
           args=()
           if [[ "$BUILD_TARGET" != ios ]]; then args+=(--fonts-only); fi
           python3 scripts/ci/apply_ios.py "$RUNNER_TEMP/siglus-candidate" "${args[@]}"
 
       - name: Setup JDK for Android
-        if: (inputs.target == 'all' || inputs.target == matrix.target) && matrix.target == 'android'
+        if: matrix.target == 'android'
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Install declared tools and targets
-        if: inputs.target == 'all' || inputs.target == matrix.target
         run: bash scripts/ci/setup.sh "$BUILD_TARGET"
 
       - name: Compile, link, verify and package unsigned probe
-        if: inputs.target == 'all' || inputs.target == matrix.target
         run: bash scripts/ci/build.sh "$BUILD_TARGET" "$RUNNER_TEMP/siglus-candidate" "$GITHUB_WORKSPACE/ci-out"
 
       - name: Record actual build result
-        if: always() && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: always()
         env:
           JOB_STATUS: ${{ job.status }}
         run: python3 scripts/ci/record_result.py "$BUILD_TARGET" "$JOB_STATUS" ci-out
 
       - name: Upload explicitly requested engine candidate
-        if: success() && inputs.upload_candidate && (inputs.target == 'all' || inputs.target == matrix.target)
+        if: success() && inputs.upload_candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: RewritePLUS-${{ matrix.target }}-${{ github.run_id }}

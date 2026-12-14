@@ -8,7 +8,7 @@
 
 1. Fork 仓库，进入自己仓库的 **Actions → Build Rewrite+ (manual)**。如果工作流未启用，先在 Actions 页面启用它。
 2. 点击 **Run workflow**，选择 `main` 和 `target = ios`。勾选 `upload_candidate` 才会保存可下载的产物，默认关闭。工作流仅接受手动触发，仓库内容权限为只读。
-3. 打开运行详情。`ios engine probe` 负责编译和检查 IPA，`Build local resource checker for Windows` 独立构建离线检查工具。其余平台没有选中时会跳过对应构建步骤。
+3. 打开运行详情。选择 `ios` 时只会创建两个任务。`ios engine probe` 负责编译和检查 IPA，`Build local resource checker for Windows` 独立构建离线检查工具。
 4. 在 **Artifacts** 中下载 `RewritePLUS-ios-<运行编号>`，解压后在产物目录执行 `shasum -a 256 -c SHA256SUMS`。工作流设置的保存期为 7 天。若上传失败，请检查该步骤的日志和账户存储额度，也可在本地构建。
 
 需要自行验证游戏资源时，可在 Windows 上使用另一个产物中的 `check_resources.exe <游戏目录副本>`。只在本地用隔离副本运行。统计结果不能代替真机游玩验证。
