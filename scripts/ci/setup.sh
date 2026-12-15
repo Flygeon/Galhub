@@ -9,7 +9,15 @@ case "$target" in
   ios|macos)
     command -v xcodebuild >/dev/null
     xcodebuild -version
-    brew install xcodegen
+    xcodegen_version="$(lock_value xcodegen_version)"
+    tool_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/galhub-tools"
+    xcodegen_dir="$tool_root/xcodegen-$xcodegen_version"
+    python3 scripts/ci/install_xcodegen.py --dest "$xcodegen_dir"
+    xcodegen_bin="$xcodegen_dir/xcodegen/bin"
+    if [[ -n "${GITHUB_PATH:-}" ]]; then
+      echo "$xcodegen_bin" >> "$GITHUB_PATH"
+    fi
+    "$xcodegen_bin/xcodegen" --version
     if [[ "$target" == ios ]]; then
       rustup target add --toolchain "$toolchain" aarch64-apple-ios aarch64-apple-ios-sim
     else

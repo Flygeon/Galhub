@@ -11,6 +11,12 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 cd "$source"
 toolchain="$(python3 -c 'import json; print(json.load(open("SOURCE_ID.json"))["rust_toolchain"])')"
+xcodegen_version="$(python3 -c 'import json; print(json.load(open("SOURCE_ID.json"))["xcodegen_version"])')"
+xcodegen_bin="$(command -v xcodegen || true)"
+if [[ -z "$xcodegen_bin" ]]; then
+  xcodegen_bin="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/galhub-tools/xcodegen-$xcodegen_version/xcodegen/bin/xcodegen"
+fi
+test -x "$xcodegen_bin"
 export RUSTUP_TOOLCHAIN="$toolchain"
 export RUSTFLAGS="${RUSTFLAGS:--A static_mut_refs}"
 candidate_app_id="$(python3 - "$project/game.toml" <<'PY'
@@ -40,7 +46,7 @@ case "$target" in
   ios|macos)
     test "$(uname -s)" = Darwin
     xcodebuild -version >> "$out/toolchain.txt"
-    xcodegen --version >> "$out/toolchain.txt"
+    "$xcodegen_bin" --version >> "$out/toolchain.txt"
     # Synthetic tests only. No game data enters CI.
     touch "$out/host-tests.started"
     cargo test --locked -p siglus_assets --lib gameexe::tests
@@ -69,7 +75,7 @@ case "$target" in
         -library "$source/ci-libs/ios/libsiglus.a" -headers "$ios_dir/Headers" \
         -library "$source/ci-libs/sim/libsiglus.a" -headers "$ios_dir/Headers" \
         -output "$ios_dir/Vendor/Siglus.xcframework"
-      (cd "$ios_dir" && xcodegen generate --spec project.yml)
+      (cd "$ios_dir" && "$xcodegen_bin" generate --spec project.yml)
       xcodebuild -project "$ios_dir/SiglusLauncher.xcodeproj" -scheme SiglusLauncher \
         -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
         -derivedDataPath "$source/ci-derived/ios" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
@@ -105,7 +111,7 @@ case "$target" in
       mkdir -p "$mac_dir/Vendor"
       cp "$source/target/aarch64-apple-darwin/release/libgame_launcher.dylib" "$mac_dir/Vendor/libsiglus.dylib"
       install_name_tool -id '@rpath/libsiglus.dylib' "$mac_dir/Vendor/libsiglus.dylib"
-      (cd "$mac_dir" && xcodegen generate --spec project.yml)
+      (cd "$mac_dir" && "$xcodegen_bin" generate --spec project.yml)
       xcodebuild -project "$mac_dir/SiglusLauncher.xcodeproj" -scheme SiglusLauncher \
         -configuration Release -arch arm64 -derivedDataPath "$source/ci-derived/macos" \
         PRODUCT_BUNDLE_IDENTIFIER="$candidate_app_id.macos" \

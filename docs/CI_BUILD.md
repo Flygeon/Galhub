@@ -34,7 +34,7 @@ Run commands in order and stop if any step fails. Only record a successful resul
 
 ## Source and checks
 
-- `config/native-candidate.lock.json` pins the upstream engine commit and archive digest. `fetch_engine.py` verifies the source and omits the upstream fallback font whose redistribution terms are not included with the project.
+- `config/native-candidate.lock.json` pins the upstream engine commit, archive digest, and universal XcodeGen 2.48.0 archive digest. The official XcodeGen download replaces Homebrew in the build and runs on Intel or Apple Silicon macOS. `fetch_engine.py` verifies the source and omits the upstream fallback font whose redistribution terms are not included with the project.
 - `config/ios-chinese.lock.json` pins the original Rewrite+ patch, Galhub integration patch, and Noto font digests. `apply_ios.py` verifies and applies those patches, then copies the AIR C and Objective-C sources from `ports/air` into the iOS target.
 - iOS host tests cover resource selection, translated image loading, Chinese glyphs, Rewrite+ save snapshots, AIR folder discovery, engine dispatch, and touch scheduling. The build links both the Siglus and AIR players into the same `Galhub.app`.
 - `artifact-inspection.json` checks the arm64 executable, version, app display name, embedded font and third-party licenses, and AIR engine symbols. Game archives are rejected from the built app.

@@ -37,6 +37,7 @@ FILES = [
     'docs/DEVICE_ACCEPTANCE.md',
     'scripts/ci/fetch_engine.py',
     'scripts/ci/setup.sh',
+    'scripts/ci/install_xcodegen.py',
     'scripts/ci/build.sh',
     'scripts/ci/inspect_artifact.py',
     'scripts/ci/record_result.py',

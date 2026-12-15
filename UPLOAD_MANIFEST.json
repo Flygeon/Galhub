@@ -41,8 +41,8 @@
   },
   {
     "path": "config/native-candidate.lock.json",
-    "bytes": 729,
-    "sha256": "95d8dd1b869f73ceb444aeb3ec4c93934af1e3aacdd15383dda1294cd08a5c22"
+    "bytes": 963,
+    "sha256": "ffed4899f17d55c10f50283f59cc9460580a2f83c7f5d5eb31e9cae82f026c9b"
   },
   {
     "path": ".gitattributes",
@@ -131,8 +131,8 @@
   },
   {
     "path": "docs/CI_BUILD.md",
-    "bytes": 4078,
-    "sha256": "80238f48c2beb62ec98b8db1ff00949c478c9183ab51b5e57c2a44317c0e98c9"
+    "bytes": 4225,
+    "sha256": "1b052f4b5228e271c991d7931ab7519ff18f45bd817c0df6f2866d20b2b649e6"
   },
   {
     "path": "docs/DEVICE_ACCEPTANCE.md",
@@ -146,13 +146,18 @@
   },
   {
     "path": "scripts/ci/setup.sh",
-    "bytes": 1415,
-    "sha256": "9f1ad75278b43e30f4e7e07f46a9299690c9f230f4df59915268ab3a9ac14ebc"
+    "bytes": 1805,
+    "sha256": "5b613408e6dfb061a73c62aea08b8585e1d9f34be3ac408aad3ba613919ba4b2"
+  },
+  {
+    "path": "scripts/ci/install_xcodegen.py",
+    "bytes": 3248,
+    "sha256": "b2d17cfac5ccfbe9ad0dbc69025b71b9f26596f844d4be01d6b24252173072b1"
   },
   {
     "path": "scripts/ci/build.sh",
-    "bytes": 8659,
-    "sha256": "f02c2219897bd32a2b1f17954c031adb5e5e02839fd74fbd7f9d24f3c68b4068"
+    "bytes": 9007,
+    "sha256": "4e713cdeb77c745ddd1b4e2882642b40f0c8cb03ee4d33bc4bf7ab2f774368b2"
   },
   {
     "path": "scripts/ci/inspect_artifact.py",
@@ -166,7 +171,7 @@
   },
   {
     "path": "scripts/ci/prepare_upload.py",
-    "bytes": 2521,
-    "sha256": "a071c0c221f9016321b98e430cbf2a9fb2d7d9bfd43bab734d6a3b60945f5cb1"
+    "bytes": 2559,
+    "sha256": "64703c7cabc542ecb6b76d4e68b4941a0d8bc69d4a4cd5ee5092465be2c151d8"
   }
 ]
