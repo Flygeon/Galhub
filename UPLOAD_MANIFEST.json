@@ -111,8 +111,8 @@
   },
   {
     "path": "scripts/ci/test_ios_library.py",
-    "bytes": 5433,
-    "sha256": "982e52ac7484c155456707590db258f0aeb43e4866cef1ff24fa1a85ca7dc6f9"
+    "bytes": 5445,
+    "sha256": "7af950d8832d112c9d706fa4ab43ba5a6ee448df3837ff1736812edfc5da9d20"
   },
   {
     "path": "scripts/ci/test_ios_touch.swift",

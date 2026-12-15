@@ -32,7 +32,7 @@ final class GameLibrary {
     func scanAll() {
         applyScan([], airFolders: airGameFolders(in: documentsGamesDir), previous: games, announceNew: false)
     }
-''' + section('    private func airGameFolders()', '    private func applyScan(') + section('    private func applyScan(', '    private func refreshTitle(')
+''' + section('    private func airGameFolders(in root: URL)', '    private func applyScan(') + section('    private func applyScan(', '    private func refreshTitle(')
 source += section('    func setResourceLanguage(', '    func remove(game:') + section('    @discardableResult\n    func launch(', '    // MARK: - Helpers')
 source += r'''
 }
