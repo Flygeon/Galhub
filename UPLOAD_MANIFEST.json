@@ -1,8 +1,8 @@
 [
   {
     "path": ".github/workflows/native-candidate.yml",
-    "bytes": 5032,
-    "sha256": "fb593d390b9a4c8fbbf8461b79065977808569c8a7037ff57b3ba979d78aaa18"
+    "bytes": 5038,
+    "sha256": "47c4777f3b153545e67822acc5a54d850a9aeb40b955cab4b77d84322fe1076e"
   },
   {
     "path": "README.md",
@@ -96,8 +96,8 @@
   },
   {
     "path": "ports/air/stb_vorbis.c",
-    "bytes": 199371,
-    "sha256": "97a8febc738e6a29fafc8d8bc557c7f17ad3db7ba6544485f59395cc6008b764"
+    "bytes": 199370,
+    "sha256": "b967ef9e9d07e17ac0801ad5c843a3ed9bceb8523f1656cda7309a205798667c"
   },
   {
     "path": "scripts/ci/apply_ios.py",
@@ -131,8 +131,8 @@
   },
   {
     "path": "docs/CI_BUILD.md",
-    "bytes": 4000,
-    "sha256": "e36f761b4758ddc39ad8a34c512c09747df1dd1353d575eebbb6a1e860402520"
+    "bytes": 4078,
+    "sha256": "80238f48c2beb62ec98b8db1ff00949c478c9183ab51b5e57c2a44317c0e98c9"
   },
   {
     "path": "docs/DEVICE_ACCEPTANCE.md",
@@ -151,8 +151,8 @@
   },
   {
     "path": "scripts/ci/build.sh",
-    "bytes": 8690,
-    "sha256": "d4cc9ac1f264ed721bcd1baad4ee21ebf7062a4e26d561aeba260150bb794464"
+    "bytes": 8659,
+    "sha256": "f02c2219897bd32a2b1f17954c031adb5e5e02839fd74fbd7f9d24f3c68b4068"
   },
   {
     "path": "scripts/ci/inspect_artifact.py",

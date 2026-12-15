@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(inputs.target == 'all' && '["ios","macos","android"]' || format('[{0}]', toJSON(inputs.target))) }}
-    runs-on: ${{ matrix.target == 'android' && 'ubuntu-24.04' || 'macos-15' }}
+    runs-on: ${{ matrix.target == 'android' && 'ubuntu-24.04' || 'macos-15-intel' }}
     timeout-minutes: 120
     defaults:
       run:

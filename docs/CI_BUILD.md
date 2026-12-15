@@ -11,11 +11,11 @@ The iOS build downloads the pinned public engine source, installs verified Noto 
 3. Download `Galhub-ios-<run number>` from the successful run. Its IPA is unsigned. `local-checker` contains the Windows resource checker for Rewrite+.
 4. Verify the files with `shasum -a 256 -c SHA256SUMS`.
 
-The workflow retains artifacts for 7 days. GitHub may reject uploads when the account storage quota is full. Build locally on an Apple Silicon Mac in that case.
+The workflow retains artifacts for 7 days. GitHub may reject uploads when the account storage quota is full. Build locally on a Mac in that case.
 
 ## Build locally on a Mac
 
-Use Apple Silicon, Xcode with the iOS SDK, Git, Homebrew, rustup, and Python 3.11 or later. The setup script installs XcodeGen and the pinned Rust toolchain.
+Use macOS, Xcode with the iOS SDK, Git, Homebrew, rustup, and Python 3.11 or later. The build cross-compiles the iPhone package for ARM64 and checks that architecture before packaging. The setup script installs XcodeGen and the pinned Rust toolchain.
 
 ```bash
 git clone https://github.com/Flygeon/Galhub.git
