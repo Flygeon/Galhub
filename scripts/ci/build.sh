@@ -39,7 +39,6 @@ uname -a >> "$out/toolchain.txt"
 case "$target" in
   ios|macos)
     test "$(uname -s)" = Darwin
-    test "$(uname -m)" = arm64
     xcodebuild -version >> "$out/toolchain.txt"
     xcodegen --version >> "$out/toolchain.txt"
     # Synthetic tests only. No game data enters CI.
