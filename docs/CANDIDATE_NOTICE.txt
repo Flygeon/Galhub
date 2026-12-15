@@ -1,17 +1,14 @@
-Rewrite+ for iOS - source and build information
+Galhub for iOS
 
-Source and build instructions: https://github.com/Flygeon/RewritePLUS-iOS
-Upstream source: https://github.com/xmoezzz/siglus_rs/tree/04deac3433ded8b9847eb930cbdcf8249e2e39b5
-The exact archive URL and digest are in SOURCE_ID.json. The iOS and Windows
-checker builds use ios-chinese-resources.patch and the fonts pinned in
-IOS_ADAPTER.json. See scripts/ci/apply_ios.py in the source repository.
-The macOS and Android probes use the Noto JP fallback without the iOS patch.
-The Android application ID adjustment is in scripts/ci/build.sh.
+Source and build instructions: https://github.com/Flygeon/Galhub
+Upstream Rewrite+ engine: https://github.com/xmoezzz/siglus_rs
+The pinned engine revision and source digest are in SOURCE_ID.json.
 
-Source code is available under MPL-2.0. See LICENSE-MPL-2.0. Noto Sans CJK
-is distributed under SIL OFL 1.1. See Noto-OFL.txt and the font metadata.
-Keep applicable third-party notices with redistributed builds.
+The IPA contains the Rewrite+ and AIR player engines. It does not contain game
+folders, game archives, translations, player saves, or signing credentials.
+Supply your own complete game files. Before installing an update, back up saves
+outside the app. The build is unsigned. Check SHA256SUMS and the build reports.
 
-Supply your own game files and translations. Back up savedata outside the
-app before upgrading or testing saves across languages. Builds are unsigned.
-Check SHA256SUMS and the build reports before use. Test on your device.
+Galhub source and upstream notices are provided under MPL-2.0 and MIT terms.
+Noto Sans CJK fonts are provided under SIL OFL 1.1. Keep all third-party
+license files when redistributing the app.

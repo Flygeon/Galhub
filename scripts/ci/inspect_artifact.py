@@ -8,8 +8,8 @@ import sys
 import zipfile
 from pathlib import Path
 
-GAME_SUFFIXES = {'.pck', '.chs', '.g00', '.g01', '.ovk', '.nwa', '.omv', '.sav', '.exe', '.dll',
-                 '.dat', '.ogg', '.wav', '.mpg', '.wmv'}
+GAME_SUFFIXES = {'.pck', '.pak', '.chs', '.g00', '.g01', '.ovk', '.nwa', '.omv', '.sav', '.exe', '.dll',
+                 '.dat', '.ogg', '.wav', '.mpg', '.wmv', '.mp4', '.webm', '.avi'}
 
 def check_name(name):
     path = Path(name)
@@ -71,7 +71,8 @@ def inspect(target, artifact, output):
             raise ValueError('This must be an iPhone device build, not a simulator')
         if target == 'ios':
             if (info.get('CFBundleIdentifier') != 'org.galport.rewriteplus.candidate'
-                    or info.get('CFBundleShortVersionString') != '1.2' or info.get('CFBundleVersion') != '4'
+                    or info.get('CFBundleDisplayName') != 'Galhub'
+                    or info.get('CFBundleShortVersionString') != '1.3' or info.get('CFBundleVersion') != '5'
                     or not info.get('UIFileSharingEnabled') or not info.get('LSSupportsOpeningDocumentsInPlace')):
                 raise ValueError('Unexpected iOS package identity or document sharing settings')
             fonts = Path('crates/siglus_scene_vm/assets/fonts')
@@ -81,7 +82,21 @@ def inspect(target, artifact, output):
                     raise ValueError('Missing embedded font: ' + face)
             if (prefix / 'Noto-OFL.txt').read_bytes() != Path('Noto-OFL.txt').read_bytes():
                 raise ValueError('Unexpected font license')
-            report.update(embedded_simplified_chinese_font=True, embedded_noto_jp=True, version=info['CFBundleShortVersionString'],
+            symbols = subprocess.check_output(['nm', '-g', str(binary)], text=True, errors='replace')
+            if 'air_open' not in symbols or '_OBJC_CLASS_$_AirPlayer' not in symbols:
+                raise ValueError('Galhub binary is missing the AIR runtime or player')
+            air_folder = Path(__file__).resolve().parents[2] / 'ports/air'
+            licenses = {
+                'GalPort-MIT.txt': Path(__file__).resolve().parents[2] / 'licenses/GalPort-MIT.txt',
+                'AIR-GalPort-MIT.txt': Path(__file__).resolve().parents[2] / 'licenses/GalPort-MIT.txt',
+                'AIR-Scaffold-MIT.txt': air_folder / 'LICENSE',
+                'stb_vorbis-MIT.txt': Path(__file__).resolve().parents[2] / 'licenses/stb_vorbis-MIT.txt',
+            }
+            for name, license_path in licenses.items():
+                if (prefix / name).read_bytes() != license_path.read_bytes():
+                    raise ValueError('Unexpected third-party license: ' + name)
+            report.update(embedded_simplified_chinese_font=True, embedded_noto_jp=True,
+                          integrated_engines=['siglus', 'air'], version=info['CFBundleShortVersionString'],
                           build=info['CFBundleVersion'], platform='iPhoneOS')
         report['binaries'] = [inspect_macho(binary)]
         if target == 'macos':

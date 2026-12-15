@@ -1,4 +1,4 @@
-# Machine-readable Galgame porting descriptor (schema v1).
+# Rewrite+ profile used by the Galhub multi-game iOS launcher (schema v1).
 # UNQUALIFIED scaffold: the pcrecomp fields below are generator defaults.
 # No PE translation was attempted. A native candidate is under investigation;
 # do not select engine_native until the edition and capability manifest pass.
@@ -6,7 +6,7 @@
 # media decoders, timing, save compatibility and quick bindings remain unverified.
 # CI native-candidate builds an upstream engine probe, not this GalPort shell.
 schema_version = 1
-project_slug = "siglus_rewriteplus"
+project_slug = "galhub"
 game_id = "rewriteplus"
 app_id = "org.galport.rewriteplus"
 display_title = "Rewrite+"

@@ -44,6 +44,16 @@ DerivedData/
 *.nwa
 *.omv
 *.wmv
+*.mp4
+*.webm
+*.avi
+*.mp3
+*.mpg
+*.ogg
+*.wav
+*.png
+*.jpg
+*.jpeg
 *.dat
 *.otf
 *.ttf

@@ -1,15 +1,15 @@
-name: Build Rewrite+ (manual)
+name: Build Galhub (manual)
 
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: Target platform (Chinese adapter is iOS only)
+        description: Build the iOS launcher or a macOS/Android engine probe
         type: choice
         options: [ios, macos, android, all]
         default: ios
       upload_candidate:
-        description: Save unsigned builds and verification files as Actions artifacts
+        description: Save unsigned build files and verification evidence as artifacts
         type: boolean
         default: false
 
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.target }} engine probe
+    name: ${{ matrix.target }} build
     if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
@@ -82,7 +82,7 @@ jobs:
         if: success() && inputs.upload_candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: RewritePLUS-${{ matrix.target }}-${{ github.run_id }}
+          name: Galhub-${{ matrix.target }}-${{ github.run_id }}
           path: ci-out/
           if-no-files-found: error
           retention-days: 7
