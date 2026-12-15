@@ -15,7 +15,8 @@ source += '''
 final class GameLibrary {
     let fm = FileManager.default
     let documentsDir = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-    var documentsGamesDir: URL { documentsDir.appendingPathComponent("Documents/siglus", isDirectory: true) }
+        .appendingPathComponent("Documents", isDirectory: true)
+    var documentsGamesDir: URL { documentsDir.appendingPathComponent("siglus", isDirectory: true) }
     var games = [GameEntry]()
     var unsupported = [UnsupportedGame]()
     var isBusy = false
@@ -38,7 +39,7 @@ source += r'''
 }
 let lib = GameLibrary()
 try lib.fm.createDirectory(at: lib.documentsGamesDir, withIntermediateDirectories: true)
-let root = lib.documentsDir.appendingPathComponent("Documents/siglus/game")
+let root = lib.documentsGamesDir.appendingPathComponent("game")
 let saves = root.appendingPathComponent("savedata")
 try lib.fm.createDirectory(at: saves, withIntermediateDirectories: true)
 let scene = root.appendingPathComponent("Scene.chs")
