@@ -1,7 +1,7 @@
 {
   "upstream": "04deac3433ded8b9847eb930cbdcf8249e2e39b5",
   "patch_sha256": "6bbaac3686c2ab6d7b002191f0056d37ce3bf488ccfed8cba227c5ffcc159939",
-  "integration_patch_sha256": "39a0f5165670577f016696e058715514548268858f112cf780f5748d2b70b08a",
+  "integration_patch_sha256": "4abf69161843153a4e5202e8e8fbd9682d12b12f46e64c0c875749dffe2a70c9",
   "font_commit": "523d033d6cb47f4a80c58a35753646f5c3608a78",
   "files": {
     "Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
