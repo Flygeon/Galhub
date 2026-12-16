@@ -33,6 +33,18 @@ final class GameLibrary {
     func scanAll() {
         applyScan([], airFolders: airGameFolders(in: documentsGamesDir), previous: games, announceNew: false)
     }
+    func airScanDiagnostic() -> String {
+        let folder = documentsGamesDir.appendingPathComponent("air", isDirectory: true)
+        let files = folder.appendingPathComponent("files", isDirectory: true)
+        let found = airGameFolders(in: documentsGamesDir).map(\.path)
+        let required = [
+            folder.appendingPathComponent("AIR.exe"),
+            files.appendingPathComponent("PARAM.PAK"),
+            files.appendingPathComponent("SCRIPT.PAK"),
+            files.appendingPathComponent("SYSSE.PAK"),
+        ]
+        return "root=\(documentsGamesDir.path) found=\(found) files=\(required.map { fm.fileExists(atPath: $0.path) })"
+    }
 ''' + section('    private func airGameFolders(in root: URL)', '    private func applyScan(') + section('    private func applyScan(', '    private func refreshTitle(')
 source += section('    func setResourceLanguage(', '    func remove(game:') + section('    @discardableResult\n    func launch(', '    // MARK: - Helpers')
 source += r'''
@@ -82,6 +94,7 @@ let unsupportedProbe = ProbedGame(id: "air-rust-probe", root: airRoot.path, engi
     supported: false, unsupported_reason: "unknown engine", title: "AIR.exe", cover: nil, cover_kind: nil,
     nls: nil, nls_options: nil)
 lib.scan(unsupportedProbe)
+print(lib.airScanDiagnostic())
 precondition(lib.games.count == 2 && lib.games.contains(where: { $0.engine == "air" && $0.title == "AIR" }))
 precondition(lib.unsupported.isEmpty)
 let airGame = lib.games.first(where: { $0.isAir })!
