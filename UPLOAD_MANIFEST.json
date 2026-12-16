@@ -52,7 +52,7 @@
   {
     "path": "config/ios-chinese.lock.json",
     "bytes": 653,
-    "sha256": "813bad7eb24a1319f65eb893905c231b392ea059c87f349a3ebe7966ce955046"
+    "sha256": "a4ebf458203d247c4cd8298e213c3aec9b541a3fb4bd976790472e55ceafdd6a"
   },
   {
     "path": "patches/ios-chinese-resources.patch",
@@ -61,8 +61,8 @@
   },
   {
     "path": "patches/galhub-ios.patch",
-    "bytes": 11099,
-    "sha256": "6940742d3d875634672aae48bcd359ffa984f630866ad9df886e7295feac51a8"
+    "bytes": 11359,
+    "sha256": "717a23e2d8d759c1e3da2cb6e0a670c0111401ec58f5730029cbd44532aeff20"
   },
   {
     "path": "ports/air/AirPlayer.h",
@@ -73,6 +73,11 @@
     "path": "ports/air/AirPlayer.m",
     "bytes": 24162,
     "sha256": "b6dace9dbd5e7d28944faed2b5a8fde1101a4059aea87187bde150b5572eb095"
+  },
+  {
+    "path": "ports/air/AirPlayerBridge.swift",
+    "bytes": 2252,
+    "sha256": "8c51272b97306bcb4394248372667cbc8bb8a0d8c9866976edd1a7c8b41ed2f9"
   },
   {
     "path": "ports/air/LICENSE",
@@ -101,8 +106,8 @@
   },
   {
     "path": "scripts/ci/apply_ios.py",
-    "bytes": 3757,
-    "sha256": "5b5e0f526ca271eaa1e86b594d9699c74d33095039fc34326a337d54ee8534c6"
+    "bytes": 3817,
+    "sha256": "4a03b1f0f63a73c96c00c786407c30d8d4aa6f570e2bad7f28666969061e525e"
   },
   {
     "path": "scripts/ci/check_resources.rs",
@@ -171,7 +176,7 @@
   },
   {
     "path": "scripts/ci/prepare_upload.py",
-    "bytes": 2559,
-    "sha256": "64703c7cabc542ecb6b76d4e68b4941a0d8bc69d4a4cd5ee5092465be2c151d8"
+    "bytes": 2598,
+    "sha256": "2c8ce6cb37835bf510d96f61e11a0de017acd26454a2ad2b37c203d7088f00d7"
   }
 ]

@@ -22,6 +22,7 @@ FILES = [
     'patches/galhub-ios.patch',
     'ports/air/AirPlayer.h',
     'ports/air/AirPlayer.m',
+    'ports/air/AirPlayerBridge.swift',
     'ports/air/LICENSE',
     'ports/air/air.c',
     'ports/air/air.h',

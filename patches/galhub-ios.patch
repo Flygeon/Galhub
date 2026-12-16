@@ -223,3 +223,11 @@ index 09b93ca..9ce8896 100644
      CODE_SIGN_STYLE: Automatic
      # Keep the explicit Info.plist; do not let Xcode auto-generate/override it.
      GENERATE_INFOPLIST_FILE: NO
+@@ -93,6 +96,7 @@ targets:
+       - sdk: CoreMedia.framework
+       - sdk: CoreVideo.framework
+       - sdk: AVFoundation.framework
++      - sdk: AVKit.framework
+       - sdk: Metal.framework
+       - sdk: MetalKit.framework
+       - sdk: QuartzCore.framework

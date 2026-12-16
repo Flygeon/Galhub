@@ -62,7 +62,10 @@ def apply(source: Path, local_fonts: Path | None, fonts_only: bool = False):
         subprocess.run([*git, str(INTEGRATION_PATCH)], cwd=source, check=True)
         air_dir = source / 'platform/ios/SiglusLauncher/SiglusLauncher/Air'
         air_dir.mkdir(parents=True, exist_ok=True)
-        for name in ['AirPlayer.h', 'AirPlayer.m', 'air.c', 'air.h', 'generated_ux_config.h', 'stb_vorbis.c', 'LICENSE']:
+        for name in [
+            'AirPlayer.h', 'AirPlayer.m', 'AirPlayerBridge.swift', 'air.c', 'air.h',
+            'generated_ux_config.h', 'stb_vorbis.c', 'LICENSE',
+        ]:
             shutil.copyfile(PROJECT / 'ports/air' / name, air_dir / name)
     print('Applied iOS Chinese adapter', LOCK['patch_sha256'])
 
