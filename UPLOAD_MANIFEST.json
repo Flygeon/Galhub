@@ -166,8 +166,8 @@
   },
   {
     "path": "scripts/ci/inspect_artifact.py",
-    "bytes": 8063,
-    "sha256": "8cc0f699be59a3d11a27ce974fb4a6ffd07e2b71f86b8771e7aaf018fb7f1e45"
+    "bytes": 9717,
+    "sha256": "2affb27d20818cc6e4482232c8b75d9247158c6262f84f79ac63954eaa146d51"
   },
   {
     "path": "scripts/ci/record_result.py",
