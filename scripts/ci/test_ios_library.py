@@ -94,8 +94,9 @@ let unsupportedProbe = ProbedGame(id: "air-rust-probe", root: airRoot.path, engi
     supported: false, unsupported_reason: "unknown engine", title: "AIR.exe", cover: nil, cover_kind: nil,
     nls: nil, nls_options: nil)
 lib.scan(unsupportedProbe)
-print(lib.airScanDiagnostic())
-precondition(lib.games.count == 2 && lib.games.contains(where: { $0.engine == "air" && $0.title == "AIR" }))
+if !(lib.games.count == 2 && lib.games.contains(where: { $0.engine == "air" && $0.title == "AIR" })) {
+    fatalError("AIR scan diagnostic: \(lib.airScanDiagnostic()), games=\(lib.games.map(\.engine))")
+}
 precondition(lib.unsupported.isEmpty)
 let airGame = lib.games.first(where: { $0.isAir })!
 lib.games = try JSONDecoder().decode([GameEntry].self, from: JSONEncoder().encode(lib.games))
