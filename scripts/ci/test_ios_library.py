@@ -30,20 +30,8 @@ final class GameLibrary {
     func scan(_ probe: ProbedGame) {
         applyScan([probe], airFolders: airGameFolders(in: documentsGamesDir), previous: games, announceNew: false)
     }
-    func scanAll() {
-        applyScan([], airFolders: airGameFolders(in: documentsGamesDir), previous: games, announceNew: false)
-    }
-    func airScanDiagnostic() -> String {
-        let folder = documentsGamesDir.appendingPathComponent("air", isDirectory: true)
-        let files = folder.appendingPathComponent("files", isDirectory: true)
-        let found = airGameFolders(in: documentsGamesDir).map(\.path)
-        let required = [
-            folder.appendingPathComponent("AIR.exe"),
-            files.appendingPathComponent("PARAM.PAK"),
-            files.appendingPathComponent("SCRIPT.PAK"),
-            files.appendingPathComponent("SYSSE.PAK"),
-        ]
-        return "root=\(documentsGamesDir.path) found=\(found) files=\(required.map { fm.fileExists(atPath: $0.path) })"
+    func scanTogether(_ probes: [ProbedGame]) {
+        applyScan(probes, airFolders: airGameFolders(in: documentsGamesDir), previous: games, announceNew: false)
     }
 ''' + section('    private func airGameFolders(in root: URL)', '    private func applyScan(') + section('    private func applyScan(', '    private func refreshTitle(')
 source += section('    func setResourceLanguage(', '    func remove(game:') + section('    @discardableResult\n    func launch(', '    // MARK: - Helpers')
@@ -93,20 +81,19 @@ for (folder, name) in [(airRoot, "AIR.exe"), (airFiles, "PARAM.PAK"), (airFiles,
 let unsupportedProbe = ProbedGame(id: "air-rust-probe", root: airRoot.path, engine: "unknown", engine_name: nil,
     supported: false, unsupported_reason: "unknown engine", title: "AIR.exe", cover: nil, cover_kind: nil,
     nls: nil, nls_options: nil)
-lib.scan(unsupportedProbe)
-if !(lib.games.count == 2 && lib.games.contains(where: { $0.engine == "air" && $0.title == "AIR" })) {
-    fatalError("AIR scan diagnostic: \(lib.airScanDiagnostic()), games=\(lib.games.map(\.engine))")
-}
+lib.scanTogether([probe, unsupportedProbe])
+precondition(lib.games.count == 2 && lib.games.contains(where: { $0.engine == "air" && $0.title == "AIR" }))
 precondition(lib.unsupported.isEmpty)
 let airGame = lib.games.first(where: { $0.isAir })!
 lib.games = try JSONDecoder().decode([GameEntry].self, from: JSONEncoder().encode(lib.games))
-lib.scanAll()
+lib.scanTogether([probe])
 precondition(lib.games.first(where: { $0.isAir })?.id == airGame.id)
 precondition(lib.launch(game: airGame) && lib.activeGame?.engine == "air")
 lib.activeGame = nil
 try lib.fm.removeItem(at: airRoot.appendingPathComponent("files/SYSSE.PAK"))
-lib.scanAll()
+lib.scanTogether([probe])
 precondition(!lib.games.contains(where: { $0.isAir }))
+precondition(lib.games.contains(where: { $0.isSiglus }))
 print("Swift: legacy library, changed container, rescan, save snapshot and missing-resource handling passed")
 '''
 with tempfile.TemporaryDirectory() as directory:
