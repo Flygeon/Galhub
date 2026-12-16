@@ -77,7 +77,7 @@ index ce10318..9c0c6a2 100644
              } else {
                  FramebufferPlayerContainer(game: game) {
 diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift b/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift
-index ff53d55..f4707f1 100644
+index ff53d55..1584bac 100644
 --- a/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift
 +++ b/platform/ios/SiglusLauncher/SiglusLauncher/GameLibrary.swift
 @@ -65,7 +65,7 @@ struct GameEntry: Identifiable, Codable, Equatable {
@@ -105,7 +105,7 @@ index ff53d55..f4707f1 100644
          let cache = coverCacheDir.path
          let previous = games
          DispatchQueue.global(qos: .userInitiated).async {
-@@ -244,24 +246,60 @@ final class GameLibrary: ObservableObject {
+@@ -244,24 +246,66 @@ final class GameLibrary: ObservableObject {
                  cache.withCString { takeString(game_scan_json(path, 3, $0)) }
              }
              let probes = json.flatMap { try? JSONDecoder().decode([ProbedGame].self, from: Data($0.utf8)) } ?? []
@@ -119,18 +119,24 @@ index ff53d55..f4707f1 100644
  
 -    private func applyScan(_ probes: [ProbedGame], previous: [GameEntry], announceNew: Bool) {
 +    private func airGameFolders(in root: URL) -> [URL] {
++        func isDirectory(_ url: URL) -> Bool {
++            var directory: ObjCBool = false
++            return fm.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
++        }
++
++        func isFile(_ url: URL) -> Bool {
++            var directory: ObjCBool = false
++            return fm.fileExists(atPath: url.path, isDirectory: &directory) && !directory.boolValue
++        }
++
 +        func containsRequiredFiles(_ folder: URL) -> Bool {
 +            let files = folder.appendingPathComponent("files", isDirectory: true)
-+            let required = [
-+                folder.appendingPathComponent("AIR.exe"),
-+                files.appendingPathComponent("PARAM.PAK"),
-+                files.appendingPathComponent("SCRIPT.PAK"),
-+                files.appendingPathComponent("SYSSE.PAK"),
-+            ]
-+            return required.allSatisfy { url in
-+                guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey]) else { return false }
-+                return values.isRegularFile == true
-+            }
++            return isFile(folder.appendingPathComponent("AIR.exe"))
++                && isDirectory(files)
++                && ["PARAM.PAK", "SCRIPT.PAK", "SYSSE.PAK"].allSatisfy {
++                    let file = files.appendingPathComponent($0)
++                    return isFile(file)
++                }
 +        }
 +
 +        func scan(_ folder: URL, remainingDepth: Int) -> [URL] {
@@ -138,12 +144,12 @@ index ff53d55..f4707f1 100644
 +            guard remainingDepth > 0,
 +                  let contents = try? fm.contentsOfDirectory(
 +                    at: folder,
-+                    includingPropertiesForKeys: [.isDirectoryKey],
-+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
++                    includingPropertiesForKeys: nil,
++                    options: [.skipsHiddenFiles]
 +                  ) else { return [] }
 +
 +            return contents.flatMap { child -> [URL] in
-+                guard (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return [] }
++                guard isDirectory(child) else { return [] }
 +                return scan(child, remainingDepth: remainingDepth - 1)
 +            }
 +        }
@@ -168,7 +174,7 @@ index ff53d55..f4707f1 100644
                  skipped.append(UnsupportedGame(path: probe.root, title: probe.title, reason: probe.unsupported_reason ?? "不支持的引擎"))
                  continue
              }
-@@ -293,6 +331,23 @@ final class GameLibrary: ObservableObject {
+@@ -293,6 +337,23 @@ final class GameLibrary: ObservableObject {
              out.append(entry)
          }
  
@@ -192,7 +198,7 @@ index ff53d55..f4707f1 100644
          // Recently played first, then newest.
          out.sort { a, b in
              let ap = a.lastPlayedAtUnix ?? 0
-@@ -397,7 +452,7 @@ final class GameLibrary: ObservableObject {
+@@ -397,7 +458,7 @@ final class GameLibrary: ObservableObject {
      func launch(game: GameEntry) -> Bool {
          guard let idx = games.firstIndex(where: { $0.id == game.id }) else { return false }
          let entry = games[idx]

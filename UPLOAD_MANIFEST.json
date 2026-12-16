@@ -52,7 +52,7 @@
   {
     "path": "config/ios-chinese.lock.json",
     "bytes": 653,
-    "sha256": "0ffefe6e455fe3c9a751789a257073c8c678f3e3fb53d0aa0a9ad2a63e534854"
+    "sha256": "813bad7eb24a1319f65eb893905c231b392ea059c87f349a3ebe7966ce955046"
   },
   {
     "path": "patches/ios-chinese-resources.patch",
@@ -61,8 +61,8 @@
   },
   {
     "path": "patches/galhub-ios.patch",
-    "bytes": 10995,
-    "sha256": "4abf69161843153a4e5202e8e8fbd9682d12b12f46e64c0c875749dffe2a70c9"
+    "bytes": 11099,
+    "sha256": "6940742d3d875634672aae48bcd359ffa984f630866ad9df886e7295feac51a8"
   },
   {
     "path": "ports/air/AirPlayer.h",
