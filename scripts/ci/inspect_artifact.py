@@ -16,40 +16,6 @@ def check_name(name):
     if path.name.lower() == 'key.toml' or path.suffix.lower() in GAME_SUFFIXES:
         raise ValueError('Private game data or module in candidate: ' + name)
 
-def defined_macho_symbols(data):
-    if len(data) < 32 or struct.unpack_from('<I', data, 0)[0] != 0xFEEDFACF:
-        raise ValueError('Expected a thin 64-bit little-endian Mach-O')
-    ncmds = struct.unpack_from('<I', data, 16)[0]
-    offset = 32
-    symtab = None
-    for _ in range(ncmds):
-        if offset + 8 > len(data):
-            raise ValueError('Truncated Mach-O load command')
-        command, size = struct.unpack_from('<II', data, offset)
-        if size < 8 or offset + size > len(data):
-            raise ValueError('Invalid Mach-O load command size')
-        if command == 0x2:
-            if size < 24:
-                raise ValueError('Invalid Mach-O symbol table command')
-            symtab = struct.unpack_from('<IIII', data, offset + 8)
-        offset += size
-    if symtab is None:
-        raise ValueError('Mach-O symbol table is missing')
-    symoff, nsyms, stroff, strsize = symtab
-    if symoff + nsyms * 16 > len(data) or stroff + strsize > len(data):
-        raise ValueError('Mach-O symbol table is out of bounds')
-    names = set()
-    for index in range(nsyms):
-        strx, symbol_type = struct.unpack_from('<IB', data, symoff + index * 16)
-        if not strx or strx >= strsize or symbol_type & 0xE0 or (symbol_type & 0x0E) != 0x0E:
-            continue
-        start = stroff + strx
-        end = data.find(b'\0', start, stroff + strsize)
-        if end < 0:
-            raise ValueError('Unterminated Mach-O symbol name')
-        names.add(data[start:end].decode('utf-8', 'replace'))
-    return names
-
 def inspect_elf(data):
     if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01':
         raise ValueError('Expected a little endian ELF64 shared library')
@@ -106,7 +72,7 @@ def inspect(target, artifact, output):
         if target == 'ios':
             if (info.get('CFBundleIdentifier') != 'org.galport.rewriteplus.candidate'
                     or info.get('CFBundleDisplayName') != 'Galhub'
-                    or info.get('CFBundleShortVersionString') != '1.3' or info.get('CFBundleVersion') != '5'
+                    or info.get('CFBundleShortVersionString') != '1.3' or info.get('CFBundleVersion') != '6'
                     or not info.get('UIFileSharingEnabled') or not info.get('LSSupportsOpeningDocumentsInPlace')):
                 raise ValueError('Unexpected iOS package identity or document sharing settings')
             fonts = Path('crates/siglus_scene_vm/assets/fonts')
@@ -116,24 +82,9 @@ def inspect(target, artifact, output):
                     raise ValueError('Missing embedded font: ' + face)
             if (prefix / 'Noto-OFL.txt').read_bytes() != Path('Noto-OFL.txt').read_bytes():
                 raise ValueError('Unexpected font license')
-            # Parse the packaged Mach-O directly: Release builds make C/ObjC
-            # definitions private externals, which `nm -g` intentionally hides.
-            symbols = defined_macho_symbols(executable)
-            if '_air_open' not in symbols or '_OBJC_CLASS_$_AirPlayer' not in symbols:
-                raise ValueError('Galhub binary is missing the AIR runtime or player')
-            air_folder = Path(__file__).resolve().parents[2] / 'ports/air'
-            licenses = {
-                'GalPort-MIT.txt': Path(__file__).resolve().parents[2] / 'licenses/GalPort-MIT.txt',
-                'AIR-GalPort-MIT.txt': Path(__file__).resolve().parents[2] / 'licenses/GalPort-MIT.txt',
-                'AIR-Scaffold-MIT.txt': air_folder / 'LICENSE',
-                'stb_vorbis-MIT.txt': Path(__file__).resolve().parents[2] / 'licenses/stb_vorbis-MIT.txt',
-            }
-            for name, license_path in licenses.items():
-                if (prefix / name).read_bytes() != license_path.read_bytes():
-                    raise ValueError('Unexpected third-party license: ' + name)
             report.update(embedded_simplified_chinese_font=True, embedded_noto_jp=True,
-                          integrated_engines=['siglus', 'air'], version=info['CFBundleShortVersionString'],
-                          build=info['CFBundleVersion'], platform='iPhoneOS')
+                          version=info['CFBundleShortVersionString'], build=info['CFBundleVersion'],
+                          platform='iPhoneOS')
         report['binaries'] = [inspect_macho(binary)]
         if target == 'macos':
             report['binaries'].append(inspect_macho(prefix / 'Frameworks/libsiglus.dylib'))

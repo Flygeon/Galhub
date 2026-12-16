@@ -6,8 +6,8 @@
   },
   {
     "path": "README.md",
-    "bytes": 4936,
-    "sha256": "e9b20a45f3c5c9f833aaefca7f70d3b061ec510ec75c199cfe031245a1f33a22"
+    "bytes": 3085,
+    "sha256": "d04e9564cbf1e61afe9f08dfc99743681d9e965f1231311927e3e24f13642fd5"
   },
   {
     "path": "LICENSE",
@@ -25,19 +25,14 @@
     "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
   },
   {
-    "path": "licenses/stb_vorbis-MIT.txt",
-    "bytes": 1117,
-    "sha256": "d972fb1ca5cc82a5150a068a3ce519024627427cfb880596b1246201c83e0ccc"
-  },
-  {
     "path": ".gitignore",
     "bytes": 640,
     "sha256": "003c35f1f5a336ff72b9e291192ea4fa4dd79d662bc5c930e9433b3445cf8850"
   },
   {
     "path": "game.toml",
-    "bytes": 2700,
-    "sha256": "9e5f81c0442b39b59a7e0a8c8000751c466889e9524da2dc45ea448f1cf49d23"
+    "bytes": 2689,
+    "sha256": "e2686269aaffc3514de9eb3b40ad331f638a05b69ae2440a47b397a730ab967b"
   },
   {
     "path": "config/native-candidate.lock.json",
@@ -51,8 +46,8 @@
   },
   {
     "path": "config/ios-chinese.lock.json",
-    "bytes": 653,
-    "sha256": "a4ebf458203d247c4cd8298e213c3aec9b541a3fb4bd976790472e55ceafdd6a"
+    "bytes": 555,
+    "sha256": "f0d939a47fd7101f27bdebb2ceb158494e28952c788eeb5a037667216c1d593f"
   },
   {
     "path": "patches/ios-chinese-resources.patch",
@@ -60,54 +55,9 @@
     "sha256": "6bbaac3686c2ab6d7b002191f0056d37ce3bf488ccfed8cba227c5ffcc159939"
   },
   {
-    "path": "patches/galhub-ios.patch",
-    "bytes": 11359,
-    "sha256": "717a23e2d8d759c1e3da2cb6e0a670c0111401ec58f5730029cbd44532aeff20"
-  },
-  {
-    "path": "ports/air/AirPlayer.h",
-    "bytes": 704,
-    "sha256": "2a0bc2bbb0ddba4d97010970926a0182a0dd512de648eb99b73ee58e2019fd37"
-  },
-  {
-    "path": "ports/air/AirPlayer.m",
-    "bytes": 24162,
-    "sha256": "b6dace9dbd5e7d28944faed2b5a8fde1101a4059aea87187bde150b5572eb095"
-  },
-  {
-    "path": "ports/air/AirPlayerBridge.swift",
-    "bytes": 2252,
-    "sha256": "8c51272b97306bcb4394248372667cbc8bb8a0d8c9866976edd1a7c8b41ed2f9"
-  },
-  {
-    "path": "ports/air/LICENSE",
-    "bytes": 1060,
-    "sha256": "364acb2ed8999edf8496e98cea1f21c624163fc053167a7ef9cdfc5ec98a42ff"
-  },
-  {
-    "path": "ports/air/air.c",
-    "bytes": 19904,
-    "sha256": "ecad57fe321ac5cca8defc3208ea275eb199c0194807837a5ad3fdffd1402b11"
-  },
-  {
-    "path": "ports/air/air.h",
-    "bytes": 1186,
-    "sha256": "b46b76c494aeedb626841472696bb57a9d5bf85e858e54cc896538eb21c0ed50"
-  },
-  {
-    "path": "ports/air/generated_ux_config.h",
-    "bytes": 3159,
-    "sha256": "c90df2a24f8e39575542ffdc516680ea1c787e9902a9e4a4efb28a03c1b2b6ab"
-  },
-  {
-    "path": "ports/air/stb_vorbis.c",
-    "bytes": 199370,
-    "sha256": "b967ef9e9d07e17ac0801ad5c843a3ed9bceb8523f1656cda7309a205798667c"
-  },
-  {
     "path": "scripts/ci/apply_ios.py",
-    "bytes": 3817,
-    "sha256": "4a03b1f0f63a73c96c00c786407c30d8d4aa6f570e2bad7f28666969061e525e"
+    "bytes": 2909,
+    "sha256": "674147af86d567ab776a67d08c2cb262966a440d9c027d5245b51aef799ebf9e"
   },
   {
     "path": "scripts/ci/check_resources.rs",
@@ -116,8 +66,8 @@
   },
   {
     "path": "scripts/ci/test_ios_library.py",
-    "bytes": 5616,
-    "sha256": "2d8c119847e58c08cd4d4070596e25c7e8a623965fca346ef5c6decf0107ff46"
+    "bytes": 3855,
+    "sha256": "8312ac4764e3f0e16f15db9f3e4d7928c3db2adeda46f6ebc67b265590f623bb"
   },
   {
     "path": "scripts/ci/test_ios_touch.swift",
@@ -131,18 +81,18 @@
   },
   {
     "path": "docs/CANDIDATE_NOTICE.txt",
-    "bytes": 722,
-    "sha256": "2f9fee7a5d696b39c35e1d297198390a54183df8f87766c668195db7b63be8b1"
+    "bytes": 851,
+    "sha256": "e7824fe3bf60398a5d6d6a3bf3f1e51b359470200e0fdec7771dcec9039d8a1e"
   },
   {
     "path": "docs/CI_BUILD.md",
-    "bytes": 4225,
-    "sha256": "1b052f4b5228e271c991d7931ab7519ff18f45bd817c0df6f2866d20b2b649e6"
+    "bytes": 3656,
+    "sha256": "75122bea60ad8adf32169ec0d2b7e934e5a35704cb682e9a0d571d0e09a932cc"
   },
   {
     "path": "docs/DEVICE_ACCEPTANCE.md",
-    "bytes": 3437,
-    "sha256": "53d04c567b4465555c381c91a680d5db9f871d2b153975a30320a772a08924d2"
+    "bytes": 2971,
+    "sha256": "ab97f1db93576f4f41fa10fa16ecc94acf0fb632cb36c1d776bcc49d639fcea2"
   },
   {
     "path": "scripts/ci/fetch_engine.py",
@@ -161,22 +111,22 @@
   },
   {
     "path": "scripts/ci/build.sh",
-    "bytes": 9007,
-    "sha256": "4e713cdeb77c745ddd1b4e2882642b40f0c8cb03ee4d33bc4bf7ab2f774368b2"
+    "bytes": 8466,
+    "sha256": "4c0f5842393431ea0b32774c905d496247d82d5f3773acbdd4197091a3abbbab"
   },
   {
     "path": "scripts/ci/inspect_artifact.py",
-    "bytes": 9717,
-    "sha256": "2affb27d20818cc6e4482232c8b75d9247158c6262f84f79ac63954eaa146d51"
+    "bytes": 7045,
+    "sha256": "bad06305ad22a9e91bd24eb4103cb6dfe863563b3664b1a9db745d9aef527f4d"
   },
   {
     "path": "scripts/ci/record_result.py",
-    "bytes": 3404,
-    "sha256": "f4d7c58a56fd4cf53c19effc19ed1b53305f40cd5971a49e57984bd50aa4f76e"
+    "bytes": 3352,
+    "sha256": "f60f8e8863fdd0c88175d9b3f7e978c3eb9b2f949efaeee83f35537719dfb086"
   },
   {
     "path": "scripts/ci/prepare_upload.py",
-    "bytes": 2598,
-    "sha256": "2c8ce6cb37835bf510d96f61e11a0de017acd26454a2ad2b37c203d7088f00d7"
+    "bytes": 2294,
+    "sha256": "13eb0f026e0e620c74b960ceb1353bff8c057b8bc0f05a31b41693046ab939c2"
   }
 ]

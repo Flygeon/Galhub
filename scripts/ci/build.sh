@@ -58,7 +58,6 @@ case "$target" in
       xcrun swift "$source/ci-touch.swift"
       CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked -p siglus_scene_vm --lib rewriteplus_ -- --nocapture
       cp "$project/patches/ios-chinese-resources.patch" "$out/"
-      cp "$project/patches/galhub-ios.patch" "$out/"
       cp IOS_ADAPTER.json "$out/"
     fi
     touch "$out/host-tests.ok"
@@ -79,6 +78,7 @@ case "$target" in
       xcodebuild -project "$ios_dir/SiglusLauncher.xcodeproj" -scheme SiglusLauncher \
         -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
         -derivedDataPath "$source/ci-derived/ios" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+        PRODUCT_NAME=Galhub \
         PRODUCT_BUNDLE_IDENTIFIER="$candidate_app_id" \
         CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
       app="$source/ci-derived/ios/Build/Products/Release-iphoneos/Galhub.app"
@@ -87,18 +87,9 @@ case "$target" in
       touch "$out/inspection.started"
       /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Galhub' "$app/Info.plist"
       /usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 1.3' "$app/Info.plist"
-      /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 5' "$app/Info.plist"
+      /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 6' "$app/Info.plist"
       cp Noto-OFL.txt "$app/"
       cp LICENSE-MPL-2.0 "$app/Siglus-MPL-2.0.txt"
-      cp LICENSE-MPL-2.0 "$out/"
-      cp "$project/licenses/GalPort-MIT.txt" "$app/GalPort-MIT.txt"
-      cp "$project/licenses/GalPort-MIT.txt" "$app/AIR-GalPort-MIT.txt"
-      cp "$project/licenses/stb_vorbis-MIT.txt" "$app/stb_vorbis-MIT.txt"
-      cp "$project/ports/air/LICENSE" "$app/AIR-Scaffold-MIT.txt"
-      cp Noto-OFL.txt "$out/"
-      cp "$project/licenses/GalPort-MIT.txt" "$out/"
-      cp "$project/ports/air/LICENSE" "$out/AIR-Scaffold-MIT.txt"
-      cp "$project/licenses/stb_vorbis-MIT.txt" "$out/"
       python3 "$project/scripts/ci/inspect_artifact.py" ios "$app" "$out"
       touch "$out/inspection.ok"
       touch "$out/package.started"

@@ -1,4 +1,4 @@
-# Rewrite+ profile used by the Galhub multi-game iOS launcher (schema v1).
+# Rewrite+ profile used by the Galhub iOS launcher (schema v1).
 # UNQUALIFIED scaffold: the pcrecomp fields below are generator defaults.
 # No PE translation was attempted. A native candidate is under investigation;
 # do not select engine_native until the edition and capability manifest pass.
