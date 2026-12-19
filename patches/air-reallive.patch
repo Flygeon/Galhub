@@ -329,10 +329,10 @@ index 1f533d9..1667254 100644
  workspace = true
 diff --git a/crates/reallive/src/air.rs b/crates/reallive/src/air.rs
 new file mode 100644
-index 0000000..c7234a8
+index 0000000..422659d
 --- /dev/null
 +++ b/crates/reallive/src/air.rs
-@@ -0,0 +1,979 @@
+@@ -0,0 +1,1002 @@
 +//! The AIR (2025) script front end.
 +//!
 +//! AIR's `SCRIPT.PAK` keeps scenarios as flat record streams instead of
@@ -488,6 +488,7 @@ index 0000000..c7234a8
 +    pub movies: Vec<String>,
 +    /// Variable receiving the result of the active AIR selection.
 +    pending_choice: Option<i32>,
++    decoded_audio: HashMap<i32, Rc<crate::sound::Pcm>>,
 +    images: crate::air_assets::AssetBanks,
 +}
 +
@@ -570,6 +571,7 @@ index 0000000..c7234a8
 +            refresh: false,
 +            movies: Vec::new(),
 +            pending_choice: None,
++            decoded_audio: HashMap::new(),
 +            images,
 +        };
 +        runtime.enter_scene(start)?;
@@ -1091,7 +1093,7 @@ index 0000000..c7234a8
 +                .map(|raw| u16::from_le_bytes([raw[0], raw[1]]))
 +                .unwrap_or(0);
 +            self.background = i32::from(id);
-+            self.show_image(i32::from(id), 0, 0, true);
++            self.show_image(i32::from(id), 0, 0, true, 0);
 +        } else if bytes.first() == Some(&2) {
 +            let slot = usize::from(bytes[1].min(1));
 +            let id = u16::from_le_bytes([bytes[2], bytes[3]]);
@@ -1103,6 +1105,7 @@ index 0000000..c7234a8
 +                self.actor_x[slot].round() as i32,
 +                self.actor_y[slot].round() as i32,
 +                false,
++                slot,
 +            );
 +        }
 +        Ok(Next::Advance)
@@ -1110,12 +1113,16 @@ index 0000000..c7234a8
 +
 +    /// Draws an AIR image resource by id into DC 0 (backgrounds) or an
 +    /// object slot (actors).
-+    fn show_image(&mut self, id: i32, x: i32, y: i32, background: bool) {
++    fn show_image(&mut self, id: i32, x: i32, y: i32, background: bool, slot: usize) {
++        let reference = crate::graphics::ObjectRef::fg(1 + slot as i32);
 +        if id <= 0 {
-+            if background
-+                && let Ok(dc) = self.machine.sys.gfx.dc_mut(0)
-+            {
-+                dc.fill(dc.rect(), [0, 0, 0, 255], 255);
++            if background {
++                if let Ok(dc) = self.machine.sys.gfx.dc_mut(0) {
++                    dc.fill(dc.rect(), [0, 0, 0, 255], 255);
++                }
++                self.machine.sys.gfx.promote_objects();
++            } else if let Ok(object) = self.machine.sys.gfx.object_mut(reference) {
++                object.params.visible = false;
 +            }
 +            return;
 +        }
@@ -1130,7 +1137,6 @@ index 0000000..c7234a8
 +            self.machine.sys.gfx.promote_objects();
 +            return;
 +        }
-+        let reference = crate::graphics::ObjectRef::fg(1 + usize::from(id <= 0) as i32);
 +        let object = self.machine.sys.gfx.set_object(
 +            reference,
 +            crate::object::ObjectData::File {
@@ -1240,14 +1246,14 @@ index 0000000..c7234a8
 +    }
 +
 +    fn play_music(&mut self, id: i32, looped: bool) {
-+        let Some(bytes) = self.images.music(id) else {
++        let Some(pcm) = self.audio_pcm(id) else {
 +            self.errors.push(format!("music {id} was not found"));
 +            return;
 +        };
-+        match crate::sound::decode(bytes).and_then(|pcm| {
++        match {
 +            let now = self.machine.sys.now();
 +            self.machine.sys.sound.air_bgm_play(&pcm, looped, now)
-+        }) {
++        } {
 +            Ok(()) => {
 +                self.music = id;
 +                self.music_looped = looped;
@@ -1261,17 +1267,34 @@ index 0000000..c7234a8
 +    }
 +
 +    fn play_effect_with_loop(&mut self, id: i32, looped: bool) {
-+        let Some(bytes) = self.images.sound_effect(id) else {
++        let Some(pcm) = self.audio_pcm(id) else {
 +            self.errors.push(format!("sound effect {id} was not found"));
 +            return;
 +        };
-+        match crate::sound::decode(bytes).and_then(|pcm| {
++        match {
 +            let now = self.machine.sys.now();
 +            self.machine.sys.sound.air_wav_play(&pcm, 0, looped, now)
-+        }) {
++        } {
 +            Ok(()) => {}
 +            Err(error) => self.errors.push(format!("sound effect {id}: {error:#}")),
 +        }
++    }
++
++    fn audio_pcm(&mut self, id: i32) -> Option<Rc<crate::sound::Pcm>> {
++        if let Some(pcm) = self.decoded_audio.get(&id) {
++            return Some(pcm.clone());
++        }
++        let bytes = self
++            .images
++            .music(id)
++            .or_else(|| self.images.sound_effect(id))
++            .or_else(|| self.images.voice(id))?;
++        let pcm = Rc::new(crate::sound::decode(bytes).ok()?);
++        if self.decoded_audio.len() >= 2 {
++            self.decoded_audio.clear();
++        }
++        self.decoded_audio.insert(id, pcm.clone());
++        Some(pcm)
 +    }
 +}
 +
@@ -1314,7 +1337,7 @@ index 0000000..c7234a8
 +}
 diff --git a/crates/reallive/src/air_assets.rs b/crates/reallive/src/air_assets.rs
 new file mode 100644
-index 0000000..ec0b703
+index 0000000..60f2eec
 --- /dev/null
 +++ b/crates/reallive/src/air_assets.rs
 @@ -0,0 +1,606 @@
@@ -1483,11 +1506,11 @@ index 0000000..ec0b703
 +                return None;
 +            }
 +        };
-+        if let Some(base) = bank
-+            .base
-+            .as_ref()
-+            .and_then(|table| table.get(id as usize).copied())
-+            .filter(|&base| base != 0 && u32::from(base) != id)
++        let base_id = id
++            .checked_sub(bank.pak.base())
++            .and_then(|index| bank.base.as_ref()?.get(index as usize).copied())
++            .filter(|&base| base != 0 && u32::from(base) != id);
++        if let Some(base) = base_id
 +        {
 +            if let Some(base) = self.image(i32::try_from(base).ok()?) {
 +                return Some(Rc::new(composite(&image, &base)));

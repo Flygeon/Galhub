@@ -47,7 +47,7 @@
   {
     "path": "config/ios-chinese.lock.json",
     "bytes": 645,
-    "sha256": "c5bb0d75c3631ad5b4d58801679b9b6d252a10d1683593466e22a77f1c83a5d1"
+    "sha256": "6bd06eab3f3f9bdb814f015c016b9e19e85170538c74713c84bee3937effa7ee"
   },
   {
     "path": "patches/ios-chinese-resources.patch",
@@ -56,8 +56,8 @@
   },
   {
     "path": "patches/air-reallive.patch",
-    "bytes": 98044,
-    "sha256": "79f261f1613473db6b393db9bab8c11e8066e6be82f093249aeac45bb834d9ac"
+    "bytes": 98911,
+    "sha256": "c44d3d98fa9c21d4a812fc3ac3bd1af9f960726080a53aa5c85ec722b72791b0"
   },
   {
     "path": "scripts/ci/apply_ios.py",
