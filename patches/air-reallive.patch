@@ -2830,3 +2830,52 @@ index b852f74..7972546 100644
  /// Encode PCM16 into a minimal RIFF/WAVE (PCM) buffer.
  ///
  /// This is intended as a convenience for exporting assets.
+diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/Info.plist b/platform/ios/SiglusLauncher/SiglusLauncher/Info.plist
+index 40e8272..14fe70b 100644
+--- a/platform/ios/SiglusLauncher/SiglusLauncher/Info.plist
++++ b/platform/ios/SiglusLauncher/SiglusLauncher/Info.plist
+@@ -6,6 +6,17 @@
+ 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+ 	<key>CFBundleExecutable</key>
+ 	<string>$(EXECUTABLE_NAME)</string>
++	<key>CFBundleURLTypes</key>
++	<array>
++		<dict>
++			<key>CFBundleURLName</key>
++			<string>org.galport.rewriteplus.galhub</string>
++			<key>CFBundleURLSchemes</key>
++			<array>
++				<string>galhub</string>
++			</array>
++		</dict>
++	</array>
+ 	<key>CFBundleIdentifier</key>
+ 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/SiglusLauncherApp.swift b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusLauncherApp.swift
+index 5f4e287..cefce2d 100644
+--- a/platform/ios/SiglusLauncher/SiglusLauncher/SiglusLauncherApp.swift
++++ b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusLauncherApp.swift
+@@ -12,6 +12,22 @@ struct SiglusLauncherApp: App {
+         WindowGroup {
+             ContentView()
+                 .environmentObject(library)
++                .onOpenURL { url in
++                    guard url.scheme?.lowercased() == "galhub",
++                          let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
++                          let engine = items.first(where: { $0.name == "engine" })?.value?.lowercased()
++                    else { return }
++                    func play(_ attempts: Int) {
++                        if let game = library.games.first(where: { $0.engine == engine }) {
++                            library.launch(game: game)
++                        } else if attempts > 0 {
++                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
++                                play(attempts - 1)
++                            }
++                        }
++                    }
++                    play(20)
++                }
+         }
+     }
+ }
