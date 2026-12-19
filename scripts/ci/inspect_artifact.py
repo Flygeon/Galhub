@@ -82,10 +82,14 @@ def inspect(target, artifact, output):
                     raise ValueError('Missing embedded font: ' + face)
             if b'GALHUB_AIR_REALLIVE_20261219' not in executable:
                 raise ValueError('AIR engine bridge was not linked into the app')
+            url_types = info.get('CFBundleURLTypes') or []
+            schemes = [scheme for item in url_types for scheme in item.get('CFBundleURLSchemes', [])]
+            if 'galhub' not in schemes:
+                raise ValueError('Galhub launch URL scheme is missing')
             if (prefix / 'Noto-OFL.txt').read_bytes() != Path('Noto-OFL.txt').read_bytes():
                 raise ValueError('Unexpected font license')
             report.update(embedded_simplified_chinese_font=True, embedded_noto_jp=True,
-                          air_engine_linked=True,
+                          air_engine_linked=True, launch_scheme='galhub',
                           version=info['CFBundleShortVersionString'], build=info['CFBundleVersion'],
                           platform='iPhoneOS')
         report['binaries'] = [inspect_macho(binary)]
