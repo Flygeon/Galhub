@@ -1,0 +1,2809 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index fdef801..a08e039 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4583,6 +4583,7 @@ dependencies = [
+  "image",
+  "lewton",
+  "na_mpeg2_decoder",
++ "symphonia",
+ ]
+ 
+ [[package]]
+diff --git a/crates/engine-detect/src/lib.rs b/crates/engine-detect/src/lib.rs
+index 18de0b7..9f3ebbe 100644
+--- a/crates/engine-detect/src/lib.rs
++++ b/crates/engine-detect/src/lib.rs
+@@ -23,6 +23,7 @@ pub enum EngineKind {
+     RealLive,
+     Avg32,
+     Uk2,
++    Air,
+     Unknown,
+ }
+ 
+@@ -33,6 +34,7 @@ impl EngineKind {
+             Self::RealLive => "RealLive",
+             Self::Avg32 => "AVG32",
+             Self::Uk2 => "UK2",
++            Self::Air => "AIR",
+             Self::Unknown => "unknown",
+         }
+     }
+@@ -63,6 +65,8 @@ pub struct GameLayout {
+     pub pdt_root: Option<PathBuf>,
+     /// `UK2.CFG` (UK2).
+     pub uk2_config: Option<PathBuf>,
++    /// `AIR 2025` script archive.
++    pub air_script: Option<PathBuf>,
+     /// Human-readable reasons for the decision.
+     pub evidence: Vec<String>,
+ }
+@@ -95,6 +99,7 @@ pub fn detect_game_root(root: impl AsRef<Path>) -> io::Result<GameLayout> {
+             .find_map(|path| find_case_insensitive(&root, path))
+             .filter(|path| game_fs::is_dir(path)),
+         uk2_config: find_case_insensitive(&root, "UK2.CFG"),
++        air_script: None,
+         evidence: Vec::new(),
+         kind: EngineKind::Unknown,
+         root,
+@@ -109,6 +114,19 @@ pub fn detect(root: impl AsRef<Path>) -> io::Result<EngineKind> {
+ }
+ 
+ fn classify(layout: &mut GameLayout) -> EngineKind {
++    let air_exe = find_case_insensitive(&layout.root, "AIR.exe");
++    let air_script = find_case_insensitive(&layout.root, "files/SCRIPT.PAK");
++    if let (Some(exe), Some(script)) = (&air_exe, &air_script) {
++        layout
++            .evidence
++            .push(format!("{} present", file_name(exe)));
++        layout
++            .evidence
++            .push(format!("{} present", file_name(script)));
++        layout.air_script = Some(script.clone());
++        return EngineKind::Air;
++    }
++
+     if let Some(path) = &layout.scene_pck {
+         layout.evidence.push(format!("{} present", file_name(path)));
+     }
+@@ -411,6 +429,16 @@ mod tests {
+         assert!(layout.scene_pck.is_some());
+     }
+ 
++    #[test]
++    fn detects_air_from_exe_and_script_archive() {
++        let dir = TempDir::new("air");
++        dir.write("AIR.EXE", b"MZ");
++        dir.write("FILES/script.pak", b"PAK");
++        let layout = detect_game_root(&dir.0).unwrap();
++        assert_eq!(layout.kind, EngineKind::Air);
++        assert!(layout.air_script.is_some());
++    }
++
+     #[test]
+     fn detects_uk2_by_config_or_mes_header() {
+         let dir = TempDir::new("uk2cfg");
+diff --git a/crates/game_launcher/src/cover.rs b/crates/game_launcher/src/cover.rs
+index 0ce3f7c..509f8d4 100644
+--- a/crates/game_launcher/src/cover.rs
++++ b/crates/game_launcher/src/cover.rs
+@@ -157,6 +157,7 @@ fn exe_rank(path: &Path, engine: EngineKind) -> u8 {
+         EngineKind::Siglus => &["siglusengine"],
+         EngineKind::RealLive => &["reallive", "kinetic"],
+         EngineKind::Avg32 => &["avg32", "avg2000"],
++        EngineKind::Air => &["air"],
+         EngineKind::Uk2 | EngineKind::Unknown => &[],
+     };
+     if engine_names.iter().any(|word| name.starts_with(word)) {
+@@ -434,6 +435,7 @@ pub fn icon_card(icon: RgbaImage, source: &Path) -> Cover {
+ fn engine_picture(root: &Path, engine: EngineKind) -> Option<Cover> {
+     match engine {
+         EngineKind::Uk2 => uk2_picture(root),
++        EngineKind::Air => None,
+         _ => None,
+     }
+ }
+diff --git a/crates/game_launcher/src/nls.rs b/crates/game_launcher/src/nls.rs
+index 177b209..bbdd475 100644
+--- a/crates/game_launcher/src/nls.rs
++++ b/crates/game_launcher/src/nls.rs
+@@ -73,7 +73,7 @@ impl Nls {
+                 Self::Auto,
+             ],
+             EngineKind::Uk2 => &[Self::Sjis, Self::Gbk, Self::Big5, Self::Korean],
+-            EngineKind::Siglus | EngineKind::Unknown => &[],
++            EngineKind::Siglus | EngineKind::Air | EngineKind::Unknown => &[],
+         }
+     }
+ 
+diff --git a/crates/game_launcher/src/probe.rs b/crates/game_launcher/src/probe.rs
+index 6b15d04..d59b6c5 100644
+--- a/crates/game_launcher/src/probe.rs
++++ b/crates/game_launcher/src/probe.rs
+@@ -26,7 +26,7 @@ pub struct GameInfo {
+ /// Engines this build can run.
+ pub fn platform_supports(engine: EngineKind) -> Result<(), String> {
+     match engine {
+-        EngineKind::Siglus | EngineKind::RealLive | EngineKind::Avg32 => Ok(()),
++        EngineKind::Siglus | EngineKind::RealLive | EngineKind::Avg32 | EngineKind::Air => Ok(()),
+         EngineKind::Uk2 => {
+             if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+                 Err(
+@@ -53,6 +53,7 @@ pub fn engine_id(engine: EngineKind) -> &'static str {
+         EngineKind::RealLive => "reallive",
+         EngineKind::Avg32 => "avg32",
+         EngineKind::Uk2 => "uk2",
++        EngineKind::Air => "air",
+         EngineKind::Unknown => "unknown",
+     }
+ }
+@@ -63,6 +64,7 @@ pub fn engine_from_id(id: &str) -> EngineKind {
+         "reallive" => EngineKind::RealLive,
+         "avg32" => EngineKind::Avg32,
+         "uk2" => EngineKind::Uk2,
++        "air" => EngineKind::Air,
+         _ => EngineKind::Unknown,
+     }
+ }
+@@ -146,6 +148,7 @@ fn title(layout: &GameLayout, nls: Nls) -> String {
+             .and_then(|path| game_fs::read(path).ok())
+             .and_then(|bytes| gameexe_caption(&bytes, nls))
+             .unwrap_or_else(fallback),
++        EngineKind::Air => "AIR".to_owned(),
+         EngineKind::Uk2 | EngineKind::Unknown => fallback(),
+     }
+ }
+diff --git a/crates/game_launcher/src/runtime/air_game.rs b/crates/game_launcher/src/runtime/air_game.rs
+new file mode 100644
+index 0000000..5a79366
+--- /dev/null
++++ b/crates/game_launcher/src/runtime/air_game.rs
+@@ -0,0 +1,133 @@
++use std::path::Path;
++
++use anyhow::Result;
++use reallive::air::{AirOptions, AirRuntime, Language};
++use reallive::input::{Button, InputEvent, Key};
++
++use super::{FramebufferGame, GameKey, PointerButton};
++
++const AIR_ENGINE_MARKER: &str = "GALHUB_AIR_REALLIVE_20261219";
++
++pub struct AirGame {
++    runtime: AirRuntime,
++    frame: Vec<u8>,
++    size: (u32, u32),
++    ended: bool,
++}
++
++impl AirGame {
++    pub fn open(root: &Path) -> Result<Self> {
++        log::info!("{AIR_ENGINE_MARKER}: opening {}", root.display());
++        let script = reallive::air_pak::Pak::open(&root.join("files").join("SCRIPT.PAK"))?;
++        let runtime = AirRuntime::open(script, Language::Chinese, AirOptions::new(root))?;
++        let size = (1280, 720);
++        Ok(Self {
++            runtime,
++            frame: vec![0; (size.0 * size.1 * 4) as usize],
++            size,
++            ended: false,
++        })
++    }
++}
++
++fn map_key(key: GameKey) -> Key {
++    match key {
++        GameKey::Enter => Key::Enter,
++        GameKey::Escape => Key::Escape,
++        GameKey::Space => Key::Space,
++        GameKey::Up => Key::Up,
++        GameKey::Down => Key::Down,
++        GameKey::Left => Key::Left,
++        GameKey::Right => Key::Right,
++        GameKey::PageUp => Key::PageUp,
++        GameKey::PageDown => Key::PageDown,
++        GameKey::Home => Key::Home,
++        GameKey::End => Key::End,
++        GameKey::Backspace => Key::Backspace,
++        GameKey::Tab => Key::Tab,
++        GameKey::Ctrl => Key::Ctrl,
++        GameKey::Shift => Key::Shift,
++        GameKey::F(n) => Key::F(n),
++        GameKey::Char(c) => Key::Char(c),
++    }
++}
++
++impl FramebufferGame for AirGame {
++    fn size(&self) -> (u32, u32) {
++        self.size
++    }
++
++    fn step(&mut self, dt_ms: u32) -> bool {
++        if self.ended {
++            return false;
++        }
++        self.runtime.tick(u64::from(dt_ms));
++        if self.runtime.finished() {
++            self.shutdown();
++            return false;
++        }
++        let surface = self.runtime.render();
++        self.size = (surface.width.max(1) as u32, surface.height.max(1) as u32);
++        self.frame = surface.rgba;
++        for error in self.runtime.errors.drain(..) {
++            log::warn!("AIR: {error}");
++        }
++        true
++    }
++
++    fn frame(&self) -> &[u8] {
++        &self.frame
++    }
++
++    fn pointer_move(&mut self, x: i32, y: i32) {
++        self.runtime.machine.sys.input.mouse = (x, y);
++    }
++
++    fn pointer_button(&mut self, button: PointerButton, pressed: bool) {
++        let button = match button {
++            PointerButton::Left => Button::Left,
++            PointerButton::Right => Button::Right,
++        };
++        self.runtime.input(if pressed {
++            InputEvent::Press(button)
++        } else {
++            InputEvent::Release(button)
++        });
++    }
++
++    fn wheel(&mut self, up: bool) {
++        self.runtime.input(InputEvent::Press(if up {
++            Button::WheelUp
++        } else {
++            Button::WheelDown
++        }));
++    }
++
++    fn key(&mut self, key: GameKey, pressed: bool) {
++        let key = map_key(key);
++        self.runtime.input(if pressed {
++            InputEvent::KeyDown(key)
++        } else {
++            InputEvent::KeyUp(key)
++        });
++    }
++
++    fn text(&mut self, text: &str) {
++        self.runtime.input(InputEvent::Text(text.to_owned()));
++    }
++
++    fn cursor_visible(&self) -> bool {
++        false
++    }
++
++    fn title(&self) -> String {
++        "AIR".to_owned()
++    }
++
++    fn shutdown(&mut self) {
++        if !self.ended {
++            self.runtime.machine.sys.sound.bgm_stop();
++        }
++        self.ended = true;
++    }
++}
+diff --git a/crates/game_launcher/src/runtime/mod.rs b/crates/game_launcher/src/runtime/mod.rs
+index c694a6b..10262e2 100644
+--- a/crates/game_launcher/src/runtime/mod.rs
++++ b/crates/game_launcher/src/runtime/mod.rs
+@@ -6,6 +6,7 @@
+ //! renders with the GPU and keeps its own platform hosts.
+ 
+ mod avg32_game;
++mod air_game;
+ mod reallive_game;
+ #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+ mod uk2_game;
+@@ -106,6 +107,7 @@ pub fn open(root: &Path, engine: EngineKind, nls: Option<Nls>) -> Result<Box<dyn
+     let nls = Nls::for_engine(engine, nls);
+     Ok(match engine {
+         EngineKind::Avg32 => Box::new(avg32_game::Avg32Game::open(root, nls)?),
++        EngineKind::Air => Box::new(air_game::AirGame::open(root)?),
+         EngineKind::RealLive => Box::new(reallive_game::RealLiveGame::open(root, nls)?),
+         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+         EngineKind::Uk2 => Box::new(uk2_game::Uk2FramebufferGame::open(root, nls)?),
+diff --git a/crates/reallive/Cargo.toml b/crates/reallive/Cargo.toml
+index 1f533d9..1667254 100644
+--- a/crates/reallive/Cargo.toml
++++ b/crates/reallive/Cargo.toml
+@@ -36,5 +36,9 @@ name = "reallive_player"
+ path = "src/bin/reallive_player.rs"
+ required-features = ["desktop-player"]
+ 
++[[bin]]
++name = "air_probe"
++path = "src/bin/air_probe.rs"
++
+ [lints]
+ workspace = true
+diff --git a/crates/reallive/src/air.rs b/crates/reallive/src/air.rs
+new file mode 100644
+index 0000000..c7234a8
+--- /dev/null
++++ b/crates/reallive/src/air.rs
+@@ -0,0 +1,979 @@
++//! The AIR (2025) script front end.
++//!
++//! AIR's `SCRIPT.PAK` keeps scenarios as flat record streams instead of
++//! RealLive bytecode. Each record is `u16 size, u8 opcode, u8 flags` and up
++//! to two operands (see [`crate::air_pak`]). This module runs those records
++//! on top of the shared RealLive presentation layer: text windows, objects,
++//! sound, selections and saves are the ones every RealLive title uses.
++
++use std::collections::HashMap;
++use std::path::PathBuf;
++use std::rc::Rc;
++use std::sync::Arc;
++
++use anyhow::{Context, Result, bail};
++
++use crate::air_pak::{Pak, Record, decode_records, read_field};
++use crate::gameexe::Gameexe;
++use crate::machine::{LongOp, Machine, Next};
++use crate::select::Choice;
++use crate::surface::Surface;
++use crate::system::{System, SystemOptions};
++use crate::textout::PauseKind;
++
++/// The language of dialogue and cards.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum Language {
++    Japanese,
++    English,
++    #[default]
++    Chinese,
++}
++
++impl Language {
++    pub fn from_code(code: &str) -> Option<Self> {
++        match code {
++            "ja" => Some(Self::Japanese),
++            "en" => Some(Self::English),
++            "zh" | "chs" => Some(Self::Chinese),
++            _ => None,
++        }
++    }
++
++    fn index(self) -> usize {
++        match self {
++            Self::Japanese => 0,
++            Self::English => 1,
++            Self::Chinese => 2,
++        }
++    }
++}
++
++/// A scenario: its `seenNNN` number and its records.
++#[derive(Debug)]
++pub struct AirScene {
++    pub number: i32,
++    pub records: Vec<Record>,
++}
++
++impl AirScene {
++    fn index_of(&self, offset: usize) -> Option<usize> {
++        self.records
++            .binary_search_by_key(&offset, |record| record.offset)
++            .ok()
++    }
++}
++
++/// Options for [`AirRuntime::open`].
++#[derive(Debug, Clone)]
++pub struct AirOptions {
++    pub root: PathBuf,
++    pub virtual_clock: bool,
++    pub audio: bool,
++    pub persist: bool,
++    pub save_dir: Option<PathBuf>,
++    pub fonts: bool,
++}
++
++impl AirOptions {
++    pub fn new(root: impl Into<PathBuf>) -> Self {
++        Self {
++            root: root.into(),
++            virtual_clock: false,
++            audio: true,
++            persist: true,
++            save_dir: None,
++            fonts: true,
++        }
++    }
++
++    pub fn headless(root: impl Into<PathBuf>) -> Self {
++        Self {
++            virtual_clock: true,
++            audio: false,
++            persist: false,
++            fonts: false,
++            ..Self::new(root)
++        }
++    }
++}
++
++/// A running call frame.
++#[derive(Debug, Clone)]
++struct AirFrame {
++    scene: Rc<AirScene>,
++    /// Index into `scene.records`.
++    at: usize,
++}
++
++/// A frame wait (`0x4a`).
++#[derive(Debug)]
++struct FrameWait {
++    remaining: i32,
++}
++
++impl LongOp for FrameWait {
++    fn step(&mut self, _machine: &mut Machine) -> Result<bool> {
++        self.remaining -= 1;
++        Ok(self.remaining <= 0)
++    }
++
++    fn name(&self) -> &'static str {
++        "air wait"
++    }
++}
++
++/// The AIR runner: AIR's record stack drives a RealLive [`Machine`], which
++/// provides the presentation layer.
++pub struct AirRuntime {
++    pub machine: Machine,
++    pub script: Arc<Pak>,
++    scenes: HashMap<i32, Rc<AirScene>>,
++    stack: Vec<AirFrame>,
++    pub language: Language,
++    pub variables: HashMap<i32, i32>,
++    /// Current background image id (`0x37`).
++    pub background: i32,
++    /// Character sprites per slot (`0x37` actor records).
++    pub actors: [i32; 2],
++    pub actor_x: [f32; 2],
++    pub actor_y: [f32; 2],
++    /// The BGM id (`0x71`/`0x6b`).
++    pub music: i32,
++    pub music_looped: bool,
++    pub last_voice: i32,
++    /// The date card shown (`0x2b`/`0x2d`).
++    pub card: i32,
++    pub unimplemented: std::collections::BTreeMap<String, usize>,
++    pub errors: Vec<String>,
++    pub halted: bool,
++    /// Set by `0x89` so the host renders one frame before continuing.
++    pub refresh: bool,
++    /// Movie names requested by `0x77`, drained by the host.
++    pub movies: Vec<String>,
++    /// Variable receiving the result of the active AIR selection.
++    pending_choice: Option<i32>,
++    images: crate::air_assets::AssetBanks,
++}
++
++/// Builds the presentation layer for AIR: a minimal `Gameexe.ini` so the
++/// text window and graphics defaults match the original 1280x720 layout.
++fn air_gameexe() -> Gameexe {
++    let text = "\
++#SCREEN_SIZE = 1280, 720\n\
++#WINDOW.000.X = 64\n\
++#WINDOW.000.Y = 520\n\
++#WINDOW.000.W = 1152\n\
++#WINDOW.000.H = 160\n\
++#WINDOW.000.MOJI_SIZE = 24\n\
++#WINDOW.000.MOJI_CNT = 48, 3\n\
++#WINDOW.000.MOJI_REN = 0\n\
++#WINDOW.000.MOJISPACE_REP = 0, 0\n\
++#WINDOW.000.LUBY_SIZE = 0\n\
++#WINDOW.000ATTR = 1\n\
++#SE.000 = \"\"\n\
++#SE.001 = \"\"\n\
++#DEFAULT_SEL_WINDOW = -1\n";
++    Gameexe::parse(text)
++}
++
++impl AirRuntime {
++    /// Opens every `seenNNN` scenario in `script`.
++    pub fn open(script: Pak, language: Language, options: AirOptions) -> Result<Self> {
++        let script = Arc::new(script);
++        let mut scenes = HashMap::new();
++        for number in script.numbers() {
++            let Some(digits) = script.name(number).and_then(|name| name.strip_prefix("seen")) else {
++                continue;
++            };
++            let Ok(scene_number) = digits.parse::<i32>() else {
++                continue;
++            };
++            let data = script
++                .entry(number)
++                .with_context(|| format!("SCRIPT.PAK entry {number} is missing"))?;
++            let records = decode_records(&data)?;
++            scenes.insert(scene_number, Rc::new(AirScene { number: scene_number, records }));
++        }
++        if scenes.is_empty() {
++            bail!("reallive: SCRIPT.PAK has no scenarios");
++        }
++        let start = *scenes.keys().min_by_key(|&number| number).unwrap();
++        let gameexe = Rc::new(air_gameexe());
++        let images = crate::air_assets::AssetBanks::open(&options.root);
++        let sys = System::new(
++            gameexe.clone(),
++            options.root.clone(),
++            SystemOptions {
++                virtual_clock: options.virtual_clock,
++                audio: options.audio,
++                persist: options.persist,
++                save_dir: options.save_dir.clone(),
++                nls: crate::nls::Nls::Utf8,
++                fonts: options.fonts,
++            },
++        );
++        let machine = Machine::new_air(gameexe, sys);
++        let mut runtime = Self {
++            machine,
++            script,
++            scenes,
++            stack: Vec::new(),
++            language,
++            variables: HashMap::new(),
++            background: 0,
++            actors: [0; 2],
++            actor_x: [0.0; 2],
++            actor_y: [0.0; 2],
++            music: 0,
++            music_looped: false,
++            last_voice: 0,
++            card: -1,
++            unimplemented: Default::default(),
++            errors: Vec::new(),
++            halted: false,
++            refresh: false,
++            movies: Vec::new(),
++            pending_choice: None,
++            images,
++        };
++        runtime.enter_scene(start)?;
++        Ok(runtime)
++    }
++
++    /// Starts (or restarts) at a scene.
++    pub fn enter_scene(&mut self, number: i32) -> Result<()> {
++        let scene = self
++            .scenes
++            .get(&number)
++            .with_context(|| format!("seen{number} is not in SCRIPT.PAK"))?
++            .clone();
++        self.stack.clear();
++        self.machine.clear_long_ops();
++        self.pending_choice = None;
++        self.stack.push(AirFrame { scene, at: 0 });
++        Ok(())
++    }
++
++    pub fn snapshot(&self) -> String {
++        let mut rows = Vec::new();
++        rows.push(format!("scene={}", self.scene_number()));
++        rows.push(format!("offset={}", self.scene_offset()));
++        rows.push(format!("background={}", self.background));
++        rows.push(format!("actors={},{}", self.actors[0], self.actors[1]));
++        rows.push(format!("music={}", self.music));
++        for (key, value) in &self.variables {
++            rows.push(format!("var.{key}={value}"));
++        }
++        rows.join("\\n")
++    }
++
++    pub fn restore_snapshot(&mut self, text: &str) -> bool {
++        let mut scene = None;
++        let mut offset = None;
++        let mut variables = HashMap::new();
++        for line in text.lines() {
++            if let Some(value) = line.strip_prefix("scene=") {
++                scene = value.parse().ok();
++            } else if let Some(value) = line.strip_prefix("offset=") {
++                offset = value.parse().ok();
++            } else if let Some((key, value)) = line.split_once('=')
++                && let Some(key) = key.strip_prefix("var.")
++                && let (Ok(key), Ok(value)) = (key.parse(), value.parse())
++            {
++                variables.insert(key, value);
++            }
++        }
++        let (Some(scene), Some(offset)) = (scene, offset) else {
++            return false;
++        };
++        if self.enter_scene(scene).is_err() {
++            return false;
++        }
++        let Some(frame) = self.stack.last_mut() else {
++            return false;
++        };
++        let Some(index) = frame.scene.index_of(offset) else {
++            return false;
++        };
++        frame.at = index;
++        self.variables = variables;
++        true
++    }
++
++    pub fn scene_number(&self) -> i32 {
++        self.stack.last().map_or(-1, |frame| frame.scene.number)
++    }
++
++    pub fn scene_offset(&self) -> usize {
++        self.stack
++            .last()
++            .and_then(|frame| frame.scene.records.get(frame.at))
++            .map_or(usize::MAX, |record| record.offset)
++    }
++
++    /// The record at the cursor, if the frame has not run past its end.
++    fn current(&self) -> Option<Record> {
++        self.stack
++            .last()
++            .and_then(|frame| frame.scene.records.get(frame.at))
++            .cloned()
++    }
++
++    /// Executes records until a long operation needs another frame, a
++    /// scene ends, or `0x89` asks for a redraw.
++    pub fn run(&mut self) {
++        if self.halted {
++            return;
++        }
++        loop {
++            if self.halted || self.refresh {
++                return;
++            }
++            let depth = self.stack.len();
++            if self
++                .machine
++                .long_ops
++                .last()
++                .is_some_and(|(started, _)| *started >= depth)
++            {
++                return;
++            }
++            let Some(record) = self.current() else {
++                self.halted = true;
++                return;
++            };
++            let outcome = self.execute(&record);
++            match outcome {
++                Ok(Next::Advance) => self.advance(),
++                Ok(Next::Jumped) => {}
++                Err(error) => {
++                    let location = format!(
++                        "seen{} +0x{:x} op 0x{:02x}",
++                        self.scene_number(),
++                        record.offset,
++                        record.opcode
++                    );
++                    self.errors.push(format!("{location}: {error:#}"));
++                    self.advance();
++                }
++            }
++        }
++    }
++
++    fn advance(&mut self) {
++        if let Some(frame) = self.stack.last_mut() {
++            frame.at += 1;
++        }
++    }
++
++    fn push_long_op(&mut self, op: Box<dyn LongOp>) {
++        self.machine.push_long_op(op);
++        let depth = self.stack.len();
++        if let Some((started, _)) = self.machine.long_ops.last_mut() {
++            *started = depth;
++        }
++    }
++
++    /// Steps the presentation layer for one frame and resumes the script.
++    pub fn tick(&mut self, elapsed_ms: u64) {
++        self.refresh = false;
++        self.machine.sys.clock.advance(elapsed_ms);
++        self.machine.sys.input.now = self.machine.sys.clock.now();
++        let now = self.machine.sys.now();
++        self.step_long_ops();
++        self.machine
++            .sys
++            .sound
++            .update(&self.machine.sys.resources, &self.machine.sys.settings, now);
++        self.machine.sys.gfx.update(now);
++        self.run();
++        self.machine.sys.input.end_frame();
++    }
++
++    /// Advances the top long operation (text output, pauses, selections)
++    /// by one frame, like `Machine::run` does for RealLive scripts.
++    fn step_long_ops(&mut self) {
++        let depth = self.stack.len();
++        if let Some((started, mut op)) = self.machine.long_ops.pop()
++            && started == depth
++        {
++            let before = self.machine.long_ops.len();
++            let is_select = op.name() == "select";
++            let result = op.step(&mut self.machine);
++            // Shared RealLive operations (notably a page-full pause pushed by
++            // TextoutOp) record the machine stack depth.  They belong to the
++            // AIR scene that requested them, so adopt any operation created
++            // by this step onto the AIR stack.
++            for (new_started, _) in self.machine.long_ops.iter_mut().skip(before) {
++                *new_started = depth;
++            }
++            match result {
++                Ok(true) => {
++                    if is_select
++                        && let Some(variable) = self.pending_choice.take()
++                    {
++                        self.variables.insert(variable, self.machine.store);
++                    }
++                }
++                Ok(false) => self.machine.long_ops.insert(before, (started, op)),
++                Err(error) => self.errors.push(format!("long op: {error:#}")),
++            }
++        }
++    }
++
++    pub fn input(&mut self, event: crate::input::InputEvent) {
++        self.machine.sys.input.push(event);
++    }
++
++    /// The frame to display.
++    pub fn render(&mut self) -> Surface {
++        crate::screen::compose(&mut self.machine.sys)
++    }
++
++    pub fn waiting_for_input(&self) -> bool {
++        let depth = self.stack.len();
++        self.machine
++            .long_ops
++            .last()
++            .is_some_and(|(started, op)| {
++                *started == depth && matches!(op.name(), "pause" | "select" | "textout")
++            })
++    }
++
++    pub fn finished(&self) -> bool {
++        self.halted
++    }
++
++    fn execute(&mut self, record: &Record) -> Result<Next> {
++        match record.opcode {
++            0x01 => self.assign(record),
++            0x00 => self.copy_variable(record),
++            0x0f => self.goto(record),
++            0x13 => self.conditional(record),
++            0x15 => self.jump_scene(record),
++            0x19 => {
++                self.halted = true;
++                Ok(Next::Jumped)
++            }
++            0x24 => self.dialogue(record),
++            0x28 => self.choice(record),
++            0x2b => self.card(record),
++            0x2d => {
++                self.card = -1;
++                self.refresh = true;
++                Ok(Next::Advance)
++            }
++            0x35 | 0x36 => self.flag_write(record),
++            0x37 => self.stage(record),
++            0x3e => self.window_state(record),
++            0x41 => {
++                self.note_unimplemented(record);
++                Ok(Next::Advance)
++            }
++            0x48 => self.wait_marker(record),
++            0x4a => self.wait_frames(record),
++            0x6b => self.music_command(record),
++            0x71 => self.sound_command(record),
++            0x77 => self.movie(record),
++            0x89 => {
++                self.refresh = true;
++                Ok(Next::Advance)
++            }
++            0x0b | 0x18 | 0x1a | 0x1b | 0x29 | 0x30 | 0x34 | 0x3a | 0x7a | 0x7b => {
++                Ok(Next::Advance)
++            }
++            0x7c => self.system_event(record),
++            _ => {
++                self.note_unimplemented(record);
++                Ok(Next::Advance)
++            }
++        }
++    }
++
++    fn note_unimplemented(&mut self, record: &Record) {
++        *self
++            .unimplemented
++            .entry(format!("0x{:02x}", record.opcode))
++            .or_default() += 1;
++    }
++
++    pub fn variable(&self, number: i32) -> i32 {
++        self.variables.get(&number).copied().unwrap_or(0)
++    }
++
++    pub fn set_variable(&mut self, number: i32, value: i32) {
++        self.variables.insert(number, value);
++    }
++
++    /// `0x01`: `#var = imm` (flags 0) or `#var = #other` (flags 1).
++    fn assign(&mut self, record: &Record) -> Result<Next> {
++        let bytes = record.payload.first_chunk::<4>().context("0x01 needs 4 bytes")?;
++        let variable = i16::from_le_bytes([bytes[0], bytes[1]]);
++        let raw = i16::from_le_bytes([bytes[2], bytes[3]]);
++        let value = if record.flags & 1 != 0 {
++            self.variable(i32::from(raw))
++        } else {
++            i32::from(raw)
++        };
++        self.set_variable(i32::from(variable), value);
++        Ok(Next::Advance)
++    }
++
++    /// `0x00`: `u16 slot, i16 -6, "#NNNNN\0"` — loads a persistent flag
++    /// into the slot. The samples all name `#12001`-style flags.
++    fn copy_variable(&mut self, record: &Record) -> Result<Next> {
++        let mut cursor = record.payload.as_slice();
++        let target = cursor
++            .first_chunk::<2>()
++            .map(|bytes| i16::from_le_bytes(*bytes))
++            .context("0x00 is truncated")?;
++        let _kind = cursor
++            .get(2..4)
++            .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]))
++            .context("0x00 is truncated")?;
++        cursor = &cursor[4..];
++        let end = cursor
++            .iter()
++            .position(|&b| b == 0)
++            .context("0x00 name is not NUL-terminated")?;
++        let source = String::from_utf8_lossy(&cursor[..end]).into_owned();
++        let value = source
++            .trim()
++            .strip_prefix('#')
++            .and_then(|digits| digits.parse::<i32>().ok())
++            .map_or(0, |number| self.variable(number));
++        self.set_variable(i32::from(target), value);
++        Ok(Next::Advance)
++    }
++
++    fn goto(&mut self, record: &Record) -> Result<Next> {
++        let target = record
++            .payload
++            .first_chunk::<4>()
++            .map(|bytes| i32::from_le_bytes(*bytes))
++            .context("goto needs a target")?;
++        self.jump_to(target)
++    }
++
++    /// Jumps within the current scene.
++    pub fn jump_to(&mut self, target: i32) -> Result<Next> {
++        let offset = usize::try_from(target).context("negative jump target")?;
++        let Some(frame) = self.stack.last_mut() else {
++            bail!("jump outside a scene");
++        };
++        let Some(index) = frame.scene.index_of(offset) else {
++            bail!("jump target +0x{target:x} is not a record boundary");
++        };
++        frame.at = index;
++        Ok(Next::Jumped)
++    }
++
++    fn conditional(&mut self, record: &Record) -> Result<Next> {
++        let expression = self.condition_text(record)?;
++        let target = record
++            .payload
++            .last_chunk::<4>()
++            .map(|bytes| i32::from_le_bytes(*bytes))
++            .context("condition needs a jump target")?;
++        let condition = self.evaluate(&expression)?;
++        if !condition {
++            return self.jump_to(target);
++        }
++        Ok(Next::Advance)
++    }
++
++    fn condition_text(&self, record: &Record) -> Result<String> {
++        let mut cursor = record.payload.as_slice();
++        if !matches!(cursor.first_chunk::<2>(), Some(&[0xf6, 0xff]) | Some(&[0xf9, 0xff])) {
++            bail!("unsupported condition prefix");
++        }
++        cursor = &cursor[2..];
++        let end = cursor
++            .iter()
++            .position(|&b| b == 0)
++            .context("condition is not NUL-terminated")?;
++        Ok(String::from_utf8_lossy(&cursor[..end]).into_owned())
++    }
++
++    fn evaluate(&self, expression: &str) -> Result<bool> {
++        let Some(body) = expression
++            .trim()
++            .strip_prefix('(')
++            .and_then(|rest| rest.strip_suffix(')'))
++        else {
++            bail!("unsupported condition {expression:?}");
++        };
++        let (lhs, rhs, negated) = if let Some((lhs, rhs)) = body.split_once("==") {
++            (lhs, rhs, false)
++        } else if let Some((lhs, rhs)) = body.split_once("!=") {
++            (lhs, rhs, true)
++        } else {
++            bail!("unsupported condition {expression:?}");
++        };
++        let value = |token: &str| -> i32 {
++            token
++                .strip_prefix('#')
++                .and_then(|digits| digits.parse().ok())
++                .map_or_else(|| token.trim().parse().unwrap_or(0), |number| self.variable(number))
++        };
++        let equal = value(lhs) == value(rhs);
++        Ok(equal != negated)
++    }
++
++    fn jump_scene(&mut self, record: &Record) -> Result<Next> {
++        let mut cursor = record.payload.as_slice();
++        let name = read_field(&mut cursor)?;
++        let digits = name.strip_prefix("seen").context("scene jump without seenNNN")?;
++        let target = digits.parse::<i32>()?;
++        self.enter_scene(target)?;
++        Ok(Next::Jumped)
++    }
++
++    /// `0x24`: voice id followed by Japanese, English and Chinese lines and
++    /// a 5-byte tail.
++    fn dialogue(&mut self, record: &Record) -> Result<Next> {
++        let mut cursor = record.payload.as_slice();
++        let voice = cursor
++            .first_chunk::<2>()
++            .map(|bytes| u16::from_le_bytes(*bytes))
++            .context("dialogue needs a voice id")?;
++        cursor = &cursor[2..];
++        let mut lines = [String::new(), String::new(), String::new()];
++        for line in &mut lines {
++            *line = read_field(&mut cursor)?;
++        }
++        let text = lines[self.language.index()].clone();
++        if !text.is_empty() {
++            let before = self.machine.long_ops.len();
++            crate::modules::msg::textout(&mut self.machine, &text)?;
++            if self.machine.long_ops.len() > before
++                && let Some((started, _)) = self.machine.long_ops.last_mut()
++            {
++                // `msg::textout` is shared with RealLive and records the
++                // machine's frame depth.  AIR drives the presentation layer
++                // from its own scene stack, so move the new operation onto
++                // that depth before the script loop inspects it.
++                *started = self.stack.len();
++            }
++        }
++        self.last_voice = i32::from(voice);
++        if voice != 0
++            && let Some(bytes) = self.images.voice(self.last_voice)
++            && let Ok(pcm) = crate::sound::decode(bytes)
++        {
++            let now = self.machine.sys.now();
++            let _ = self
++                .machine
++                .sys
++                .sound
++                .air_wav_play(&pcm, 1, false, now);
++        }
++        Ok(Next::Advance)
++    }
++
++    /// `0x28`: `u16 variable, u8 count, u8 id, u16 flags, u16 bytes` then
++    /// `count` groups of three strings joined by `$d`.
++    fn choice(&mut self, record: &Record) -> Result<Next> {
++        let payload = record.payload.as_slice();
++        let Some(head) = payload.first_chunk::<8>() else {
++            bail!("choice record is too short");
++        };
++        let variable = u16::from_le_bytes([head[0], head[1]]);
++        let count = usize::from(payload[2]);
++        let mut cursor = &payload[8..];
++        let mut options: Vec<String> = Vec::with_capacity(3);
++        for _ in 0..3 {
++            options.push(read_field(&mut cursor)?);
++        }
++        let texts: Vec<String> = options[self.language.index()]
++            .split("$d")
++            .map(str::to_owned)
++            .collect();
++        let choices: Vec<Choice> = texts
++            .iter()
++            .enumerate()
++            .map(|(index, text)| Choice {
++                index,
++                text: text.clone(),
++                enabled: true,
++                blank: false,
++                colour: None,
++            })
++            .collect();
++        let window = self.machine.sys.text.active;
++        let items = crate::select::lay_out_in_window(&mut self.machine.sys, window, choices);
++        let op = crate::select::SelectOp::new(
++            &mut self.machine,
++            crate::select::Layout::Window(window),
++            items,
++            None,
++            None,
++        );
++        self.pending_choice = Some(i32::from(variable));
++        self.push_long_op(Box::new(op));
++        Ok(Next::Advance)
++    }
++
++    /// `0x2b`: a date card (three localized strings plus image data).
++    fn card(&mut self, record: &Record) -> Result<Next> {
++        let id = record.extra.map(i32::from).unwrap_or(-1);
++        self.card = id;
++        self.refresh = true;
++        Ok(Next::Advance)
++    }
++
++    /// `0x35`/`0x36`: two-byte role or flag writes.
++    fn flag_write(&mut self, record: &Record) -> Result<Next> {
++        let Some(bytes) = record.payload.first_chunk::<2>() else {
++            return Ok(Next::Advance);
++        };
++        if record.opcode == 0x35 {
++            if bytes == &[0x00, 0x01] {
++                self.actors[0] = 1;
++            } else if bytes == &[0x02, 0xff] {
++                self.actors.fill(0);
++            } else if bytes == &[0x00, 0xff] {
++                self.actors[0] = 0;
++            } else if bytes == &[0xff, 0x00] {
++                self.actors[1] = 0;
++            }
++        }
++        Ok(Next::Advance)
++    }
++
++    fn f32_at(bytes: &[u8], offset: usize) -> Option<f32> {
++        let raw = bytes.get(offset..offset + 4)?;
++        Some(f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
++    }
++
++    /// `0x37`: background (`00 00 id`) or actor (`02 slot id x y`) records.
++    fn stage(&mut self, record: &Record) -> Result<Next> {
++        let bytes = record.payload.as_slice();
++        if bytes.first() == Some(&0) {
++            let id = bytes
++                .get(2..4)
++                .map(|raw| u16::from_le_bytes([raw[0], raw[1]]))
++                .unwrap_or(0);
++            self.background = i32::from(id);
++            self.show_image(i32::from(id), 0, 0, true);
++        } else if bytes.first() == Some(&2) {
++            let slot = usize::from(bytes[1].min(1));
++            let id = u16::from_le_bytes([bytes[2], bytes[3]]);
++            self.actors[slot] = i32::from(id);
++            self.actor_x[slot] = Self::f32_at(bytes, 6).unwrap_or(0.0);
++            self.actor_y[slot] = Self::f32_at(bytes, 10).unwrap_or(0.0);
++            self.show_image(
++                i32::from(id),
++                self.actor_x[slot].round() as i32,
++                self.actor_y[slot].round() as i32,
++                false,
++            );
++        }
++        Ok(Next::Advance)
++    }
++
++    /// Draws an AIR image resource by id into DC 0 (backgrounds) or an
++    /// object slot (actors).
++    fn show_image(&mut self, id: i32, x: i32, y: i32, background: bool) {
++        if id <= 0 {
++            if background
++                && let Ok(dc) = self.machine.sys.gfx.dc_mut(0)
++            {
++                dc.fill(dc.rect(), [0, 0, 0, 255], 255);
++            }
++            return;
++        }
++        let Some(image) = self.images.image(id) else {
++            self.errors.push(format!("image {id} was not loaded"));
++            return;
++        };
++        if background {
++            if let Ok(dc) = self.machine.sys.gfx.dc_mut(0) {
++                dc.blit(&image.surface, image.surface.rect(), x, y, 255, crate::surface::Blend::Copy, None);
++            }
++            self.machine.sys.gfx.promote_objects();
++            return;
++        }
++        let reference = crate::graphics::ObjectRef::fg(1 + usize::from(id <= 0) as i32);
++        let object = self.machine.sys.gfx.set_object(
++            reference,
++            crate::object::ObjectData::File {
++                name: format!("air-{id}"),
++                image,
++            },
++        );
++        if let Ok(object) = object {
++            object.params.visible = true;
++            object.params.x = x;
++            object.params.y = y;
++        }
++    }
++
++    /// `0x3e`: message window visibility.
++    fn window_state(&mut self, record: &Record) -> Result<Next> {
++        let Some(bytes) = record.payload.first_chunk::<3>() else {
++            return Ok(Next::Advance);
++        };
++        let active = self.machine.sys.text.active;
++        if bytes[1] == 0 {
++            crate::textout::open_window(&mut self.machine.sys, active);
++        } else {
++            crate::textout::close_window(&mut self.machine.sys, active);
++        }
++        Ok(Next::Advance)
++    }
++
++    /// `0x48`: a marker between text blocks; with a two-byte payload, a
++    /// timed wait.
++    fn wait_marker(&mut self, record: &Record) -> Result<Next> {
++        if record.payload.is_empty() {
++            let op = crate::textout::PauseOp::new(&mut self.machine, PauseKind::Pause);
++            self.push_long_op(Box::new(op));
++        } else if let Some(bytes) = record.payload.first_chunk::<2>() {
++            let frames = i32::from(u16::from_le_bytes(*bytes));
++            self.push_long_op(Box::new(FrameWait { remaining: frames }));
++        }
++        Ok(Next::Advance)
++    }
++
++    /// `0x4a`: wait `payload[0..2]` frames.
++    fn wait_frames(&mut self, record: &Record) -> Result<Next> {
++        let frames = record
++            .payload
++            .first_chunk::<2>()
++            .map(|bytes| i32::from(u16::from_le_bytes(*bytes)))
++            .unwrap_or(0);
++        self.push_long_op(Box::new(FrameWait { remaining: frames }));
++        Ok(Next::Advance)
++    }
++
++    /// `0x6b`: music control (`u32 id`).
++    fn music_command(&mut self, record: &Record) -> Result<Next> {
++        let Some(bytes) = record.payload.first_chunk::<4>() else {
++            return Ok(Next::Advance);
++        };
++        let id = i32::from_le_bytes(*bytes);
++        if id == 0 || record.payload.is_empty() {
++            self.machine.sys.sound.bgm_stop();
++            self.music = 0;
++        } else {
++            self.music = id;
++            self.play_music(id, true);
++        }
++        Ok(Next::Advance)
++    }
++
++    /// `0x71`: sound effect / BGM loop control.
++    fn sound_command(&mut self, record: &Record) -> Result<Next> {
++        let bytes = record.payload.as_slice();
++        if bytes.len() >= 5 {
++            let id = i32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
++            if id == 0 {
++                let now = self.machine.sys.now();
++                self.machine.sys.sound.wav_stop(0, 0, now);
++            } else {
++                let looped = bytes.get(5) == Some(&2);
++                self.play_effect_with_loop(id, looped);
++            }
++        } else if let Some(raw) = bytes.first_chunk::<4>() {
++            let id = i32::from_le_bytes(*raw);
++            if id == 0 {
++                self.machine.sys.sound.bgm_stop();
++                self.music = 0;
++            } else {
++                self.play_effect(id);
++            }
++        }
++        Ok(Next::Advance)
++    }
++
++    /// `0x77`: a movie request.
++    fn movie(&mut self, record: &Record) -> Result<Next> {
++        let mut cursor = record.payload.as_slice();
++        let skip = 2.min(cursor.len());
++        cursor = &cursor[skip..];
++        let name = read_field(&mut cursor).unwrap_or_default();
++        self.movies.push(name);
++        Ok(Next::Advance)
++    }
++
++    /// `0x7c`: original system UI hooks (title/system menu).
++    fn system_event(&mut self, record: &Record) -> Result<Next> {
++        self.note_unimplemented(record);
++        Ok(Next::Advance)
++    }
++
++    fn play_music(&mut self, id: i32, looped: bool) {
++        let Some(bytes) = self.images.music(id) else {
++            self.errors.push(format!("music {id} was not found"));
++            return;
++        };
++        match crate::sound::decode(bytes).and_then(|pcm| {
++            let now = self.machine.sys.now();
++            self.machine.sys.sound.air_bgm_play(&pcm, looped, now)
++        }) {
++            Ok(()) => {
++                self.music = id;
++                self.music_looped = looped;
++            }
++            Err(error) => self.errors.push(format!("music {id}: {error:#}")),
++        }
++    }
++
++    fn play_effect(&mut self, id: i32) {
++        self.play_effect_with_loop(id, false);
++    }
++
++    fn play_effect_with_loop(&mut self, id: i32, looped: bool) {
++        let Some(bytes) = self.images.sound_effect(id) else {
++            self.errors.push(format!("sound effect {id} was not found"));
++            return;
++        };
++        match crate::sound::decode(bytes).and_then(|pcm| {
++            let now = self.machine.sys.now();
++            self.machine.sys.sound.air_wav_play(&pcm, 0, looped, now)
++        }) {
++            Ok(()) => {}
++            Err(error) => self.errors.push(format!("sound effect {id}: {error:#}")),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn condition_compares_variables() {
++        let pak = Pak::parse(test_pak()).unwrap();
++        let mut runtime =
++            AirRuntime::open(pak, Language::Chinese, AirOptions::headless(".")).unwrap();
++        runtime.set_variable(6001, 1);
++        assert!(runtime.evaluate("(#6001==1)").unwrap());
++        assert!(!runtime.evaluate("(#6001==0)").unwrap());
++        assert!(runtime.evaluate("(#6001!=0)").unwrap());
++    }
++
++    fn test_pak() -> Vec<u8> {
++        let records = [
++            [4u8, 0, 0x1a, 0],
++            [4, 0, 0x19, 0],
++        ]
++        .concat();
++        let mut out = vec![0u8; 44];
++        out[32] = 1;
++        out[0..4].copy_from_slice(&60u32.to_le_bytes());
++        out[4..8].copy_from_slice(&1u32.to_le_bytes());
++        out[8..12].copy_from_slice(&1u32.to_le_bytes());
++        out[12..16].copy_from_slice(&4u32.to_le_bytes());
++        out[40..44].copy_from_slice(&52u32.to_le_bytes());
++        let body_at = 60;
++        out.extend_from_slice(&((body_at / 4) as u32).to_le_bytes());
++        out.extend_from_slice(&(records.len() as u32).to_le_bytes());
++        out.extend_from_slice(b"seen100\0");
++        out.resize(body_at, 0);
++        out.extend_from_slice(&records);
++        out
++    }
++}
+diff --git a/crates/reallive/src/air_assets.rs b/crates/reallive/src/air_assets.rs
+new file mode 100644
+index 0000000..ec0b703
+--- /dev/null
++++ b/crates/reallive/src/air_assets.rs
+@@ -0,0 +1,606 @@
++//! AIR's media banks: `files/image/*.PAK` (CZ3/CZ4 bitmaps) and
++//! `files/{voice,music,se}/*.PAK` (Ogg Vorbis streams).
++
++use std::collections::{HashMap, HashSet};
++use std::path::{Path, PathBuf};
++use std::rc::Rc;
++use std::sync::Mutex;
++
++use anyhow::{Context, Result, bail};
++
++use crate::air_pak::Pak;
++use crate::image::Image;
++use crate::surface::Surface;
++
++const IMAGE_BANKS: [&str; 7] = [
++    "image/BGCG.PAK",
++    "image/EVENTCG.PAK",
++    "image/CHARCG.PAK",
++    "image/OTHCG.PAK",
++    "image/SYSCG.PAK",
++    "image/SYSCG2.PAK",
++    "image/PARTS.PAK",
++];
++const AUDIO_BANKS: [&str; 4] = [
++    "voice/VOICE.PAK",
++    "voice/VOICE1.PAK",
++    "music/MUSIC.PAK",
++    "se/SE.PAK",
++];
++
++/// Which bank an entry id belongs to.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum BankKind {
++    Background,
++    Event,
++    Character,
++    Other,
++    Audio,
++}
++
++/// A bank: the archive plus the optional base-image table (section
++/// `0x0201`), used to composite partial sprites onto their base.
++struct Bank {
++    pak: Rc<Pak>,
++    base: Option<Vec<u16>>,
++    kind: BankKind,
++}
++
++/// Every media bank under `root/files`.
++pub struct AssetBanks {
++    root: PathBuf,
++    banks: Vec<Bank>,
++    images: Mutex<HashMap<u32, Option<Rc<Image>>>>,
++    decoding: Mutex<HashSet<u32>>,
++}
++
++impl AssetBanks {
++    /// Opens whichever banks exist; missing optional banks are skipped.
++    pub fn open(root: &Path) -> Self {
++        let mut banks = Vec::new();
++        for (index, name) in IMAGE_BANKS.iter().enumerate() {
++            let path = root.join("files").join(name);
++            let Ok(pak) = Pak::open(&path) else {
++                continue;
++            };
++            let base = base_table(&pak);
++            let kind = [
++                BankKind::Background,
++                BankKind::Event,
++                BankKind::Character,
++                BankKind::Other,
++                BankKind::Other,
++                BankKind::Other,
++                BankKind::Other,
++            ][index];
++            banks.push(Bank {
++                pak: Rc::new(pak),
++                base,
++                kind,
++            });
++        }
++        for name in AUDIO_BANKS {
++            let path = root.join("files").join(name);
++            let Ok(pak) = Pak::open(&path) else {
++                continue;
++            };
++            banks.push(Bank {
++                pak: Rc::new(pak),
++                base: None,
++                kind: BankKind::Audio,
++            });
++        }
++        Self {
++            root: root.to_path_buf(),
++            banks,
++            images: Mutex::new(HashMap::new()),
++            decoding: Mutex::new(HashSet::new()),
++        }
++    }
++
++    fn bank(&self, id: u32) -> Option<&Bank> {
++        self.banks
++            .iter()
++            .find(|bank| bank.kind != BankKind::Audio && bank.pak.contains(id))
++    }
++
++    /// The image for `id`, decoded and composited onto its base when the
++    /// bank provides one.
++    pub fn image(&self, id: i32) -> Option<Rc<Image>> {
++        let id = u32::try_from(id).ok()?;
++        if matches!(id, 65_000 | 65_001) {
++            return self.solid_image(id);
++        }
++        if let Some(hit) = self.images.lock().ok()?.get(&id) {
++            return hit.clone();
++        }
++        let decoded = self.decode_image(id);
++        if let Ok(mut cache) = self.images.lock() {
++            if cache.len() > 32 {
++                cache.clear();
++            }
++            cache.insert(id, decoded.clone());
++        }
++        decoded
++    }
++
++    /// AIR reserves ids 65000 and 65001 for the white and black full-screen
++    /// layers used by boot, fades and the opening sequence.
++    fn solid_image(&self, id: u32) -> Option<Rc<Image>> {
++        let mut surface = Surface::new(1280, 720);
++        if id == 65_000 {
++            surface.fill(surface.rect(), [255, 255, 255, 255], 255);
++        }
++        Some(Rc::new(surface.into()))
++    }
++
++    fn decode_image(&self, id: u32) -> Option<Rc<Image>> {
++        {
++            let mut active = self.decoding.lock().ok()?;
++            if !active.insert(id) {
++                eprintln!("air: image {id} has a cyclic base-image reference");
++                return None;
++            }
++        }
++        let decoded = self.decode_image_inner(id);
++        if let Ok(mut active) = self.decoding.lock() {
++            active.remove(&id);
++        }
++        decoded
++    }
++
++    fn decode_image_inner(&self, id: u32) -> Option<Rc<Image>> {
++        let bank = self.bank(id)?;
++        let bytes = bank
++            .pak
++            .entry(id)
++            .with_context(|| format!("image {id} is not in its bank"))
++            .ok()?;
++        let image = match decode_cz(&bytes) {
++            Ok(image) => image,
++            Err(error) => {
++                eprintln!("air: image {id}: {error:#}");
++                return None;
++            }
++        };
++        if let Some(base) = bank
++            .base
++            .as_ref()
++            .and_then(|table| table.get(id as usize).copied())
++            .filter(|&base| base != 0 && u32::from(base) != id)
++        {
++            if let Some(base) = self.image(i32::try_from(base).ok()?) {
++                return Some(Rc::new(composite(&image, &base)));
++            }
++        }
++        Some(Rc::new(image))
++    }
++
++    /// The raw bytes of audio entry `id`.
++    pub fn audio(&self, id: i32) -> Option<Vec<u8>> {
++        let id = u32::try_from(id).ok()?;
++        self.banks
++            .iter()
++            .filter(|bank| bank.kind == BankKind::Audio)
++            .find_map(|bank| bank.pak.entry(id))
++    }
++
++    pub fn music(&self, id: i32) -> Option<Vec<u8>> {
++        let id = u32::try_from(id).ok()?;
++        self.banks
++            .iter()
++            .filter(|bank| bank.kind == BankKind::Audio)
++            .find(|bank| bank.pak.contains(id))
++            .and_then(|bank| bank.pak.entry(id))
++    }
++
++    pub fn sound_effect(&self, id: i32) -> Option<Vec<u8>> {
++        let id = u32::try_from(id).ok()?;
++        self.banks
++            .iter()
++            .filter(|bank| bank.kind == BankKind::Audio)
++            .find(|bank| bank.pak.contains(id))
++            .and_then(|bank| bank.pak.entry(id))
++    }
++
++    pub fn system_sound(&self, id: i32) -> Option<Vec<u8>> {
++        let path = self.root.join("files").join("SYSSE.PAK");
++        let pak = Pak::open(&path).ok()?;
++        pak.entry(u32::try_from(id).ok()?)
++    }
++
++    pub fn voice(&self, id: i32) -> Option<Vec<u8>> {
++        let id = u32::try_from(id).ok()?;
++        self.banks
++            .iter()
++            .filter(|bank| bank.kind == BankKind::Audio)
++            .find(|bank| bank.pak.contains(id))
++            .and_then(|bank| bank.pak.entry(id))
++    }
++}
++
++/// Section `0x0201`: a table mapping entry index to its base image.
++fn base_table(pak: &Pak) -> Option<Vec<u16>> {
++    let header = pak.data_header();
++    let sections = header.get(32).copied()? as usize;
++    for index in 0..sections {
++        let at = 34 + 6 * index;
++        let kind = header.get(at..at + 2)?;
++        if kind != [0x01, 0x02] {
++            continue;
++        }
++        let offset = u32::from_le_bytes(header.get(at + 2..at + 6)?.try_into().ok()?) as usize;
++        let table = header.get(offset..)?;
++        return Some(
++            (0..pak.count())
++                .map(|entry| {
++                    let at = offset + 2 * entry;
++                    u16::from_le_bytes([header[at], header[at + 1]])
++                })
++                .collect(),
++        );
++    }
++    None
++}
++
++/// Composites `top` onto `base` using `top`'s own left/top offsets.
++fn composite(top: &Image, base: &Image) -> Image {
++    let mut surface = base.surface.clone();
++    let x = top.surface.left;
++    let y = top.surface.top;
++    if x < 0 || y < 0 {
++        return surface.into();
++    }
++    surface.blit(
++        &top.surface,
++        top.surface.rect(),
++        x,
++        y,
++        255,
++        crate::surface::Blend::Mask,
++        None,
++    );
++    surface.into()
++}
++
++/// Decodes an AIR CZ0, CZ1, CZ3 or CZ4 bitmap.
++///
++/// CZ0 is raw RGBA. CZ1 uses 16-bit LZW blocks and is either direct RGBA
++/// (32-bit) or palette indexed (8-bit), with the palette immediately after
++/// the image header. CZ3/CZ4 use the same LZW blocks followed by the
++/// three-band row-delta transform; CZ4 stores separate RGB and alpha planes.
++pub fn decode_cz(bytes: &[u8]) -> Result<Image> {
++    if bytes.get(..4) == Some(b"CZ0\0") {
++        return decode_cz0(bytes);
++    }
++    if bytes.get(..4) == Some(b"CZ1\0") {
++        return decode_cz1(bytes);
++    }
++    if bytes.len() < 32
++        || &bytes[..2] != b"CZ"
++        || !matches!(bytes[2], b'3' | b'4')
++        || bytes[3] != 0
++        || bytes[12] != 32
++    {
++        bail!("not a CZ3/CZ4 image");
++    }
++    let header = u32_at(bytes, 4)? as usize;
++    let width = u16_at(bytes, 8)? as usize;
++    let height = u16_at(bytes, 10)? as usize;
++    if header < 28 || header > bytes.len() - 4 || width == 0 || height == 0 || width > 4096 || height > 8192 {
++        bail!("CZ header is implausible");
++    }
++    let blocks = u32_at(bytes, header)?;
++    if blocks == 0 || blocks > 512 || header + 4 + blocks as usize * 8 > bytes.len() {
++        bail!("CZ block table is invalid");
++    }
++    let pixels = width * height;
++    let mut raw = vec![0u8; 4 * pixels];
++    let mut position = header + 4 + blocks as usize * 8;
++    let mut written = 0;
++    for block in 0..blocks as usize {
++        let count = u32_at(bytes, header + 4 + 8 * block)? as usize;
++        let size = u32_at(bytes, header + 8 + 8 * block)? as usize;
++        if count > (bytes.len() - position) / 2 || size > raw.len() - written {
++            bail!("CZ block {block} is invalid");
++        }
++        let phrase = expand_block(&bytes[position..position + count * 2], size)?;
++        raw[written..written + size].copy_from_slice(&phrase);
++        written += size;
++        position += count * 2;
++    }
++    if written != raw.len() {
++        bail!("CZ blocks produced {written} bytes, expected {}", raw.len());
++    }
++    let mut rgba = vec![0u8; 4 * pixels];
++    if bytes[2] == b'4' {
++        // CZ4: RGB interleaved for the whole image, followed by one alpha
++        // plane.  The original decoder restores three horizontal bands
++        // independently, each row adding the row above it byte by byte.
++        for pixel in 0..pixels {
++            rgba[pixel * 4..pixel * 4 + 3]
++                .copy_from_slice(&raw[pixel * 3..pixel * 3 + 3]);
++            rgba[pixel * 4 + 3] = raw[3 * pixels + pixel];
++        }
++        delta_bands(&mut rgba, width * 4, height);
++    } else {
++        // CZ3: interleaved RGBA, with the same three-band row delta.
++        rgba = raw;
++        delta_bands(&mut rgba, width * 4, height);
++    }
++    let left = i16_at(bytes, 16);
++    let top = i16_at(bytes, 18);
++    let anchor_x = if header >= 32 { i16_at(bytes, 28) } else { i16_at(bytes, 24) / 2 };
++    let anchor_y = if header >= 32 { i16_at(bytes, 30) } else { i16_at(bytes, 26) };
++    let _ = (anchor_x, anchor_y);
++    Ok(Image {
++        surface: Surface {
++            width: width as i32,
++            height: height as i32,
++            rgba,
++            left: i32::from(left),
++            top: i32::from(top),
++        },
++        regions: vec![crate::image::Region::full(width as i32, height as i32)],
++        has_alpha: true,
++    })
++}
++
++fn decode_cz0(bytes: &[u8]) -> Result<Image> {
++    if bytes.len() < 64 {
++        bail!("truncated CZ0 header");
++    }
++    let header = u32_at(bytes, 4)? as usize;
++    let width = u16_at(bytes, 8)? as usize;
++    let height = u16_at(bytes, 10)? as usize;
++    let bits = i16::from_le_bytes([bytes[12], bytes[13]]);
++    let pixels = width
++        .checked_mul(height)
++        .context("CZ0 dimensions overflow")?;
++    let expected = pixels.checked_mul(4).context("CZ0 size overflow")?;
++    if bits != 32
++        || width == 0
++        || height == 0
++        || header > bytes.len()
++        || expected > bytes.len() - header
++    {
++        bail!("CZ0 header or raw RGBA payload is invalid");
++    }
++    Ok(Image {
++        surface: Surface {
++            width: width as i32,
++            height: height as i32,
++            rgba: bytes[header..header + expected].to_vec(),
++            left: 0,
++            top: 0,
++        },
++        regions: vec![crate::image::Region::full(width as i32, height as i32)],
++        has_alpha: true,
++    })
++}
++
++fn decode_cz1(bytes: &[u8]) -> Result<Image> {
++    if bytes.len() < 32 {
++        bail!("truncated CZ1 header");
++    }
++    let header = u32_at(bytes, 4)? as usize;
++    let width = u16_at(bytes, 8)? as usize;
++    let height = u16_at(bytes, 10)? as usize;
++    let bits = i16::from_le_bytes([bytes[12], bytes[13]]);
++    let depth = bits.unsigned_abs() as usize;
++    let pixels = width
++        .checked_mul(height)
++        .context("CZ1 dimensions overflow")?;
++    if header < 28 || header > bytes.len() || width == 0 || height == 0 || width > 4096 || height > 8192 {
++        bail!("CZ1 header is implausible");
++    }
++    let palette_size = match depth {
++        4 => 64,
++        8 => 1024,
++        32 => 0,
++        _ => bail!("unsupported CZ1 depth {depth}"),
++    };
++    let palette_at = header;
++    let table_at = palette_at
++        .checked_add(palette_size)
++        .context("CZ1 palette offset overflow")?;
++    let raw = decode_lzw_blocks(bytes, table_at, width * height * (depth / 8).max(1))?;
++    let rgba = match depth {
++        32 => raw,
++        8 | 4 => {
++            let palette = bytes
++                .get(palette_at..palette_at + palette_size)
++                .context("CZ1 palette is truncated")?;
++            let mut rgba = Vec::with_capacity(pixels * 4);
++            if depth == 8 {
++                if raw.len() != pixels {
++                    bail!("CZ1 index count does not match dimensions");
++                }
++                for index in raw {
++                    let at = usize::from(index) * 4;
++                    rgba.extend_from_slice(&palette[at..at + 4]);
++                }
++            } else {
++                let pitch = (width + 1) / 2;
++                if raw.len() != pitch * height {
++                    bail!("CZ1 nibble count does not match dimensions");
++                }
++                for row in raw.chunks_exact(pitch) {
++                    for column in 0..width {
++                        let byte = row[column / 2];
++                        let index = if column & 1 == 0 { byte >> 4 } else { byte & 0x0f };
++                        let at = usize::from(index) * 4;
++                        rgba.extend_from_slice(&palette[at..at + 4]);
++                    }
++                }
++            }
++            rgba
++        }
++        _ => unreachable!(),
++    };
++    if rgba.len() != pixels * 4 {
++        bail!("CZ1 decoded pixel count does not match dimensions");
++    }
++    Ok(Image {
++        surface: Surface {
++            width: width as i32,
++            height: height as i32,
++            rgba,
++            left: 0,
++            top: 0,
++        },
++        regions: vec![crate::image::Region::full(width as i32, height as i32)],
++        has_alpha: depth != 32 || bits < 0,
++    })
++}
++
++/// Expands the block table used by CZ1/CZ3/CZ4.
++fn decode_lzw_blocks(bytes: &[u8], table_at: usize, expected: usize) -> Result<Vec<u8>> {
++    let blocks = u32_at(bytes, table_at)? as usize;
++    if blocks == 0 || blocks > 512 {
++        bail!("CZ block count {blocks} is invalid");
++    }
++    let table_end = table_at
++        .checked_add(4 + blocks * 8)
++        .context("CZ block table overflow")?;
++    if table_end > bytes.len() {
++        bail!("CZ block table is truncated");
++    }
++    let mut raw = Vec::with_capacity(expected);
++    let mut position = table_end;
++    for block in 0..blocks {
++        let row = table_at + 4 + block * 8;
++        let count = u32_at(bytes, row)? as usize;
++        let size = u32_at(bytes, row + 4)? as usize;
++        let input_len = count.checked_mul(2).context("CZ code count overflow")?;
++        if size > expected.saturating_sub(raw.len())
++            || input_len > bytes.len().saturating_sub(position)
++        {
++            bail!("CZ block {block} is invalid");
++        }
++        let phrase = expand_block(&bytes[position..position + input_len], size)?;
++        raw.extend_from_slice(&phrase);
++        position += input_len;
++    }
++    if raw.len() != expected {
++        bail!("CZ blocks produced {} bytes, expected {expected}", raw.len());
++    }
++    Ok(raw)
++}
++
++/// One 16-bit LZW block (code 256 is reserved and the first phrase is 257).
++fn expand_block(input: &[u8], output_size: usize) -> Result<Vec<u8>> {
++    let count = input.len() / 2;
++    if count == 0 || count > 65_280 {
++        bail!("CZ block code count {count} is invalid");
++    }
++    let mut out = Vec::with_capacity(output_size);
++    // Entries are (start in `out`, length).  Entry 0 represents code 257.
++    let mut entries: Vec<(usize, usize)> = Vec::with_capacity(count);
++    let mut previous: Option<(usize, usize)> = None;
++    for index in 0..count {
++        let code = u16_at(input, index * 2)?;
++        let start = out.len();
++        if code < 256 {
++            out.push(code as u8);
++        } else {
++            let phrase_index = usize::from(code - 257);
++            if let Some(&(source, length)) = entries.get(phrase_index) {
++                if source + length > out.len() {
++                    bail!("CZ code {code} refers forward");
++                }
++                for offset in 0..length {
++                    let byte = out[source + offset];
++                    out.push(byte);
++                }
++            } else if phrase_index == entries.len() {
++                let Some((source, length)) = previous else {
++                    bail!("CZ code {code} has no previous phrase");
++                };
++                for offset in 0..length {
++                    let byte = out[source + offset];
++                    out.push(byte);
++                }
++                out.push(out[source]);
++            } else {
++                bail!("CZ code {code} is out of range");
++            }
++        }
++        let length = out.len() - start;
++        if let Some((previous_start, previous_length)) = previous {
++            // The first byte of this phrase immediately follows the previous
++            // phrase in the output, so the new dictionary phrase is a slice
++            // of the output we have already produced.
++            entries.push((previous_start, previous_length + 1));
++        }
++        previous = Some((start, length));
++    }
++    if out.len() != output_size {
++        bail!(
++            "CZ block produced {} bytes, expected {output_size}",
++            out.len()
++        );
++    }
++    Ok(out)
++}
++
++/// Restores the three independent row-delta bands used by CZ3/CZ4.
++fn delta_bands(buf: &mut [u8], pitch: usize, height: usize) {
++    let rows = (height + 2) / 3;
++    for band in 0..3 {
++        let first = band * rows;
++        let end = (first + rows).min(height);
++        for row in first + 1..end {
++            let line = row * pitch;
++            for column in 0..pitch {
++                buf[line + column] =
++                    buf[line + column].wrapping_add(buf[line - pitch + column]);
++            }
++        }
++    }
++}
++
++fn u16_at(data: &[u8], at: usize) -> Result<u16> {
++    let bytes = data.get(at..at + 2).context("truncated u16")?;
++    Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
++}
++
++fn i16_at(data: &[u8], at: usize) -> i16 {
++    i16::from_le_bytes([data[at], data[at + 1]])
++}
++
++fn u32_at(data: &[u8], at: usize) -> Result<u32> {
++    let bytes = data.get(at..at + 4).context("truncated u32")?;
++    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
++}
++
++impl From<&Surface> for Image {
++    fn from(surface: &Surface) -> Self {
++        Image {
++            surface: surface.clone(),
++            regions: vec![crate::image::Region::full(surface.width, surface.height)],
++            has_alpha: true,
++        }
++    }
++}
++
++impl From<Surface> for Image {
++    fn from(surface: Surface) -> Self {
++        Image::from_surface(surface)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn delta_filter_round_trips() {
++        let mut bytes = vec![1, 2, 3, 10, 20, 30, 100, 200, 5, 7, 8, 9];
++        delta_bands(&mut bytes, 3, 3);
++        assert_eq!(&bytes[..3], &[1, 2, 3]);
++        // Three bands of one row each are all keyframes.
++        assert_eq!(&bytes[3..6], &[10, 20, 30]);
++        assert_eq!(&bytes[6..9], &[100, 200, 5]);
++    }
++}
+diff --git a/crates/reallive/src/air_pak.rs b/crates/reallive/src/air_pak.rs
+new file mode 100644
+index 0000000..3bc7fd8
+--- /dev/null
++++ b/crates/reallive/src/air_pak.rs
+@@ -0,0 +1,416 @@
++//! Archives and record framing for AIR's 2025 engine (`SCRIPT.PAK` and the
++//! media banks).
++//!
++//! A `.PAK` starts with a 34-byte header extended by 6-byte section
++//! descriptors (count at `data[32]`); the entry table follows, aligned to 4,
++//! and is followed by a `u32` naming the string table. Each table row is
++//! `(u32 sector, u32 size)`; the data offset is `sector * align`. Only the
++//! header and the entry table are kept in memory; bodies are read on demand
++//! so a 1 GB voice bank costs a few kilobytes until a clip is played.
++
++use std::collections::HashMap;
++use std::fs::File;
++use std::io::{Read, Seek, SeekFrom};
++use std::path::{Path, PathBuf};
++use std::sync::{Arc, Mutex};
++
++use anyhow::{Context, Result, bail};
++
++#[derive(Debug, Clone)]
++pub struct Pak {
++    path: PathBuf,
++    /// The header through the name table.
++    header: Vec<u8>,
++    file_len: usize,
++    reader: Arc<Mutex<File>>,
++    base: u32,
++    align: u32,
++    table: usize,
++    count: usize,
++    pub names: usize,
++}
++
++impl Pak {
++    /// Opens an archive, reading only its header and entry table.
++    pub fn open(path: &Path) -> Result<Self> {
++        let mut file = File::open(path)
++            .with_context(|| format!("failed to open {}", path.display()))?;
++        let file_len = file.metadata()?.len() as usize;
++        let mut first = [0u8; 34];
++        file.read_exact(&mut first)?;
++        let sections = first[32] as usize;
++        let table = ((34 + 6 * sections + 3) & !3) + 4;
++        let count = u32_at(&first, 4)? as usize;
++        if count == 0 || count > 100_000 {
++            bail!("PAK: implausible entry count {count}");
++        }
++        let mut header = vec![0u8; table + count * 8];
++        file.seek(SeekFrom::Start(0))?;
++        file.read_exact(&mut header)?;
++        let names = u32_at(&header, table - 4)? as usize;
++        let header_size = u32_at(&header, 0)? as usize;
++        let wanted = header_size.max(names + count * 8).min(file_len);
++        if wanted > header.len() {
++            let mut rest = vec![0u8; wanted - header.len()];
++            file.read_exact(&mut rest)?;
++            header.extend(rest);
++        }
++        let base = u32_at(&header, 8)?;
++        let align = u32_at(&header, 12)?;
++        if !matches!(align, 4 | 2048) {
++            bail!("PAK: unsupported alignment {align}");
++        }
++        let pak = Self {
++            path: path.to_path_buf(),
++            header,
++            file_len,
++            reader: Arc::new(Mutex::new(file)),
++            base,
++            align,
++            table,
++            count,
++            names,
++        };
++        for number in pak.base..pak.base + count as u32 {
++            pak.offsets(number)?;
++        }
++        Ok(pak)
++    }
++
++    /// An in-memory archive (tests and tools). The body stays in memory
++    /// through a temporary file so `entry` shares one code path.
++    pub fn parse(data: Vec<u8>) -> Result<Self> {
++        let path = std::env::temp_dir().join(format!(
++            "reallive-pak-{}-{}.tmp",
++            std::process::id(),
++            now_nanos()
++        ));
++        std::fs::write(&path, &data)?;
++        Self::open(&path)
++    }
++
++    pub fn count(&self) -> usize {
++        self.count
++    }
++
++    pub fn base(&self) -> u32 {
++        self.base
++    }
++
++    /// The file this archive was read from.
++    pub fn path(&self) -> &Path {
++        &self.path
++    }
++
++    /// The archive header, including its section descriptors and names.
++    pub fn data_header(&self) -> &[u8] {
++        &self.header
++    }
++
++    pub fn name(&self, number: u32) -> Option<&str> {
++        let index = usize::try_from(number.checked_sub(self.base)?).ok()?;
++        // The name section is a sequence of NUL-terminated strings, not a
++        // fixed-width table.  Walk to the requested string without trusting
++        // its length (several scene names are longer than eight bytes).
++        let mut start = self.names;
++        for _ in 0..index {
++            let tail = self.header.get(start..)?;
++            let nul = tail.iter().position(|&b| b == 0)?;
++            start = start.checked_add(nul + 1)?;
++        }
++        let tail = self.header.get(start..)?;
++        let end = tail.iter().position(|&b| b == 0)?;
++        let bytes = &tail[..end];
++        std::str::from_utf8(bytes).ok()
++    }
++
++    fn offsets(&self, number: u32) -> Result<(usize, usize)> {
++        let index =
++            usize::try_from(number.checked_sub(self.base).context("PAK: entry below base")?)
++                .context("PAK: entry index overflow")?;
++        let row = self.table + index * 8;
++        let sector = u32_at(&self.header, row)? as usize;
++        let size = u32_at(&self.header, row + 4)? as usize;
++        let start = sector
++            .checked_mul(self.align as usize)
++            .context("PAK: offset overflow")?;
++        let end = start.checked_add(size).context("PAK: entry overflow")?;
++        if start < self.table || end > self.file_len || size > 512 * 1024 * 1024 {
++            bail!("PAK: entry {number} lies outside the file");
++        }
++        Ok((start, size))
++    }
++
++    pub fn contains(&self, number: u32) -> bool {
++        self.offsets(number).is_ok()
++    }
++
++    /// Reads one entry from the file.
++    pub fn entry(&self, number: u32) -> Option<Vec<u8>> {
++        let (start, size) = self.offsets(number).ok()?;
++        let mut reader = self.reader.lock().ok()?;
++        reader.seek(SeekFrom::Start(start as u64)).ok()?;
++        let mut bytes = vec![0u8; size];
++        reader.read_exact(&mut bytes).ok()?;
++        Some(bytes)
++    }
++
++    /// Entry numbers in table order.
++    pub fn numbers(&self) -> impl Iterator<Item = u32> {
++        (self.base..).take(self.count)
++    }
++
++    /// Entries whose names start with `prefix`, in table order.
++    pub fn named(&self, prefix: &str) -> Vec<(u32, &str)> {
++        self.numbers()
++            .filter_map(|number| {
++                let name = self.name(number)?;
++                name.starts_with(prefix).then_some((number, name))
++            })
++            .collect()
++    }
++
++    /// A map from lowercase name to entry number.
++    pub fn name_map(&self) -> HashMap<String, u32> {
++        self.numbers()
++            .filter_map(|number| {
++                let name = self.name(number)?;
++                Some((name.to_ascii_lowercase(), number))
++            })
++            .collect()
++    }
++}
++
++fn now_nanos() -> u128 {
++    std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_or(0, |d| d.as_nanos())
++}
++
++fn u32_at(data: &[u8], offset: usize) -> Result<u32> {
++    let bytes = data.get(offset..offset + 4).context("PAK: truncated field")?;
++    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
++}
++
++/// One AIR scenario record.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Record {
++    /// Byte offset of the record inside the scenario.
++    pub offset: usize,
++    /// Record length including the four header bytes.
++    pub size: usize,
++    pub opcode: u8,
++    pub flags: u8,
++    /// The signed operand, when `flags & 1`.
++    pub operand: Option<i16>,
++    /// The unsigned operand, when `flags & 2`.
++    pub extra: Option<u16>,
++    /// Record-specific bytes after the operands.
++    pub payload: Vec<u8>,
++}
++
++impl Record {
++    /// Offset of the next record (records are padded to even addresses).
++    pub fn next_offset(&self) -> usize {
++        self.offset + self.size + (self.size & 1)
++    }
++}
++
++/// Decodes every record of a scenario.
++pub fn decode_records(data: &[u8]) -> Result<Vec<Record>> {
++    let mut records = Vec::new();
++    let mut offset = 0;
++    while offset < data.len() {
++        let record = decode_record(data, offset)?;
++        offset = record.next_offset();
++        records.push(record);
++    }
++    Ok(records)
++}
++
++/// Decodes the record at `offset`.
++pub fn decode_record(data: &[u8], offset: usize) -> Result<Record> {
++    let header = data
++        .get(offset..offset + 4)
++        .context("record header is truncated")?;
++    let size = usize::from(u16::from_le_bytes([header[0], header[1]]));
++    if size < 4 {
++        bail!("record at 0x{offset:x}: size {size} is too small");
++    }
++    let end = offset.checked_add(size).context("record end overflow")?;
++    let bytes = data
++        .get(offset..end)
++        .context("record lies outside the scenario")?;
++    let opcode = bytes[2];
++    let flags = bytes[3];
++    let mut cursor = 4;
++    let mut operand = None;
++    let mut extra = None;
++    if flags & 1 != 0 {
++        let raw = bytes
++            .get(cursor..cursor + 2)
++            .context("record operand is truncated")?;
++        operand = Some(i16::from_le_bytes([raw[0], raw[1]]));
++        cursor += 2;
++    }
++    if flags & 2 != 0 {
++        let raw = bytes
++            .get(cursor..cursor + 2)
++            .context("record operand is truncated")?;
++        extra = Some(u16::from_le_bytes([raw[0], raw[1]]));
++        cursor += 2;
++    }
++    let payload = bytes
++        .get(cursor..)
++        .context("record operands exceed its size")?
++        .to_vec();
++    Ok(Record {
++        offset,
++        size,
++        opcode,
++        flags,
++        operand,
++        extra,
++        payload,
++    })
++}
++
++/// A length-prefixed string. A negative length counts UTF-16 code units
++/// terminated by one NUL byte; a positive length counts bytes followed by a
++/// UTF-16 NUL; zero is empty without a terminator.
++pub fn read_field(cursor: &mut &[u8]) -> Result<String> {
++    let raw = cursor
++        .first_chunk::<2>()
++        .context("string length is truncated")?;
++    let length = i16::from_le_bytes(*raw);
++    *cursor = &cursor[2..];
++    if length == 0 {
++        return Ok(String::new());
++    }
++    let (body_len, terminator) = if length > 0 {
++        (
++            usize::from(length.unsigned_abs())
++                .checked_mul(2)
++                .context("string length overflow")?,
++            2,
++        )
++    } else {
++        (
++            usize::try_from(-i32::from(length))
++                .context("string length overflow")?,
++            1,
++        )
++    };
++    let raw = cursor
++        .get(..body_len)
++        .context("string body is truncated")?;
++    let text = if length > 0 {
++        let units: Vec<u16> = raw
++            .chunks_exact(2)
++            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
++            .collect();
++        String::from_utf16_lossy(&units)
++    } else {
++        String::from_utf8_lossy(raw).into_owned()
++    };
++    *cursor = &cursor[body_len..];
++    let terminator_bytes = cursor
++        .get(..terminator)
++        .context("string terminator is truncated")?;
++    if terminator_bytes.iter().any(|&b| b != 0) {
++        bail!("string terminator is not NUL");
++    }
++    *cursor = &cursor[terminator..];
++    Ok(text)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn pak(entries: &[(&str, &[u8])]) -> Vec<u8> {
++        let table = ((34 + 6 + 3) & !3) + 4;
++        let names_at = table + entries.len() * 8;
++        let names = names_at + 4;
++        let names_len = entries.iter().map(|(name, _)| name.len() + 1).sum::<usize>();
++        let data_start = (names + names_len + 3) & !3;
++        let body = data_start
++            + entries
++                .iter()
++                .map(|(_, bytes)| (bytes.len() + 3) & !3)
++                .sum::<usize>();
++        let mut data = vec![0u8; body];
++        data[32] = 1;
++        assert_eq!(table, 44);
++        data[0..4].copy_from_slice(&(body as u32).to_le_bytes());
++        data[4..8].copy_from_slice(&(entries.len() as u32).to_le_bytes());
++        data[8..12].copy_from_slice(&1u32.to_le_bytes());
++        data[12..16].copy_from_slice(&4u32.to_le_bytes());
++        data[table - 4..table].copy_from_slice(&(names as u32).to_le_bytes());
++        let mut at = data_start;
++        for (index, (_, bytes)) in entries.iter().enumerate() {
++            data[table + index * 8..table + index * 8 + 4]
++                .copy_from_slice(&((at / 4) as u32).to_le_bytes());
++            data[table + index * 8 + 4..table + index * 8 + 8]
++                .copy_from_slice(&(bytes.len() as u32).to_le_bytes());
++            at += (bytes.len() + 3) & !3;
++        }
++        let mut name_at = names;
++        for (name, _) in entries {
++            let bytes = name.as_bytes();
++            data[name_at..name_at + bytes.len()].copy_from_slice(bytes);
++            data[name_at + bytes.len()] = 0;
++            name_at += bytes.len() + 1;
++        }
++        let mut at = data_start;
++        for (_, bytes) in entries {
++            data[at..at + bytes.len()].copy_from_slice(bytes);
++            at += (bytes.len() + 3) & !3;
++        }
++        data
++    }
++
++    #[test]
++    fn opens_entries_by_number_and_name() {
++        let data = pak(&[("seen100", b"abc"), ("_varset_", b"de")]);
++        let pak = Pak::parse(data).unwrap();
++        assert_eq!(pak.count(), 2);
++        assert_eq!(pak.name(pak.base()), Some("seen100"));
++        assert_eq!(pak.entry(pak.base()), Some(b"abc".to_vec()));
++        assert_eq!(pak.entry(pak.base() + 1), Some(b"de".to_vec()));
++        assert!(
++            pak.named("seen")
++                .iter()
++                .any(|&(number, _)| number == pak.base())
++        );
++    }
++
++    #[test]
++    fn decodes_the_record_header() {
++        let data = [10u8, 0, 0x24, 3, 96, 0, 1, 0, 0xaa, 0xbb, 0, 0, 0, 0];
++        let record = decode_record(&data, 0).unwrap();
++        assert_eq!(record.opcode, 0x24);
++        assert_eq!(record.flags, 3);
++        assert_eq!(record.operand, Some(96));
++        assert_eq!(record.extra, Some(1));
++        assert_eq!(record.payload, [0xaa, 0xbb]);
++        assert_eq!(record.next_offset(), 10);
++        let padded = [6u8, 0, 0x24, 1, 0, 0, 0, 0];
++        let record = decode_record(&padded, 0).unwrap();
++        assert_eq!(record.operand, Some(0));
++        assert_eq!(record.next_offset(), 6);
++    }
++
++    #[test]
++    fn reads_byte_and_utf16_fields() {
++        let mut bytes = vec![1, 0, 0x42, 0x30, 0, 0];
++        let mut cursor = bytes.as_slice();
++        assert_eq!(read_field(&mut cursor).unwrap(), "\u{3042}");
++        bytes = vec![0xfe, 0xff, b'a', b'b', 0];
++        cursor = bytes.as_slice();
++        assert_eq!(read_field(&mut cursor).unwrap(), "ab");
++        bytes = vec![0u8, 0];
++        cursor = bytes.as_slice();
++        assert_eq!(read_field(&mut cursor).unwrap(), "");
++    }
++}
+diff --git a/crates/reallive/src/archive.rs b/crates/reallive/src/archive.rs
+index 714f1bc..a8eeb91 100644
+--- a/crates/reallive/src/archive.rs
++++ b/crates/reallive/src/archive.rs
+@@ -45,6 +45,23 @@ pub struct Archive {
+ }
+ 
+ impl Archive {
++    /// An archive without scenarios, for front ends that keep their own
++    /// script (the AIR record runner) and only use the presentation layer.
++    pub fn empty(gameexe: Rc<crate::gameexe::Gameexe>) -> Self {
++        Self {
++            path: PathBuf::new(),
++            data: Vec::new(),
++            entries: BTreeMap::new(),
++            cache: RefCell::new(HashMap::new()),
++            xor2: None,
++            key_source: KeySource::NotNeeded,
++            nls: gameexe
++                .str("NLS")
++                .and_then(|code| code.parse().ok())
++                .unwrap_or_default(),
++        }
++    }
++
+     /// Opens `SEEN.TXT` (it may be missing when only loose files exist).
+     pub fn open(path: &Path, regname: &str, nls: Nls) -> Result<Self> {
+         let data = if game_fs::is_file(path) {
+diff --git a/crates/reallive/src/bin/air_probe.rs b/crates/reallive/src/bin/air_probe.rs
+new file mode 100644
+index 0000000..3006935
+--- /dev/null
++++ b/crates/reallive/src/bin/air_probe.rs
+@@ -0,0 +1,147 @@
++//! Headless probe for the AIR front end: opens a game directory, runs the
++//! first scene and reports what the script did.
++
++use std::path::PathBuf;
++
++use reallive::air::{AirOptions, AirRuntime, Language};
++use reallive::air_pak::Pak;
++
++fn main() -> anyhow::Result<()> {
++    let args: Vec<String> = std::env::args().collect();
++    let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
++    let language = match args.get(2).map(String::as_str) {
++        Some("ja") => Language::Japanese,
++        Some("en") => Language::English,
++        _ => Language::Chinese,
++    };
++    let frame_limit = args.get(3).and_then(|value| value.parse::<u64>().ok()).unwrap_or(600);
++    let choice = args.get(4).and_then(|value| value.chars().next()).unwrap_or('1');
++    let render = std::env::var_os("AIR_PROBE_NO_RENDER").is_none();
++    let script = Pak::open(&root.join("files").join("SCRIPT.PAK"))?;
++    let start_entry = script
++        .name_map()
++        .get("seen163")
++        .copied()
++        .unwrap_or(script.base());
++    let start_records = reallive::air_pak::decode_records(
++        &script
++            .entry(start_entry)
++            .ok_or_else(|| anyhow::anyhow!("seen163 is missing"))?,
++    )?;
++    for record in start_records
++        .iter()
++        .filter(|record| record.opcode == 0x24)
++        .take(5)
++    {
++        println!(
++            "dialogue +0x{:x}: operand={:?} extra={:?} payload={}",
++            record.offset,
++            record.operand,
++            record.extra,
++            record
++                .payload
++                .iter()
++                .map(|byte| format!("{byte:02x}"))
++                .collect::<String>()
++        );
++    }
++    let runtime = AirRuntime::open(
++        script,
++        language,
++        AirOptions {
++            audio: false,
++            persist: false,
++            fonts: false,
++            virtual_clock: true,
++            ..AirOptions::new(&root)
++        },
++    )?;
++    let mut runtime = runtime;
++    let start = runtime.scene_number();
++    let mut frames = 0u64;
++    let mut waits = 0u64;
++    let mut stalled = 0u64;
++    while !runtime.finished() && frames < frame_limit {
++        runtime.tick(16);
++        if render {
++            runtime.render();
++        }
++        frames += 1;
++        if runtime.waiting_for_input() {
++            waits += 1;
++            stalled += 1;
++            if stalled > 200 {
++                break;
++            }
++            let selecting = runtime
++                .machine
++                .long_ops
++                .last()
++                .is_some_and(|(_, op)| op.name() == "select");
++            runtime.input(reallive::input::InputEvent::KeyDown(if selecting {
++                reallive::input::Key::Char(choice)
++            } else {
++                reallive::input::Key::Enter
++            }));
++        } else {
++            stalled = 0;
++        }
++    }
++    println!("start scene: seen{start}");
++    println!("frames: {frames}/{frame_limit}, input waits: {waits}");
++    println!("final scene: seen{}", runtime.scene_number());
++    println!("final offset: +0x{:x}", runtime.scene_offset());
++    if let Some(record) = start_records
++        .iter()
++        .find(|record| record.offset == runtime.scene_offset())
++    {
++        println!(
++            "current record: size={} op=0x{:02x} flags={} operand={:?} extra={:?} payload={} bytes",
++            record.size,
++            record.opcode,
++            record.flags,
++            record.operand,
++            record.extra,
++            record.payload.len()
++        );
++        for nearby in start_records
++            .iter()
++            .filter(|candidate| candidate.offset.abs_diff(record.offset) <= 0x40)
++        {
++            println!(
++                "  +0x{:x}: op=0x{:02x} flags={} operand={:?} extra={:?} payload={}",
++                nearby.offset,
++                nearby.opcode,
++                nearby.flags,
++                nearby.operand,
++                nearby.extra,
++                nearby.payload.len()
++            );
++        }
++    }
++    println!(
++        "long ops: {:?}",
++        runtime
++            .machine
++            .long_ops
++            .iter()
++            .map(|(depth, op)| (*depth, op.name()))
++            .collect::<Vec<_>>()
++    );
++    println!("background: {}", runtime.background);
++    println!("actors: {:?}", runtime.actors);
++    println!("variables: {:?}", runtime.variables);
++    println!("music: {} looped={}", runtime.music, runtime.music_looped);
++    println!("movies: {:?}", runtime.movies);
++    println!("errors ({}):", runtime.errors.len());
++    for error in runtime.errors.iter().take(12) {
++        println!("  {error}");
++    }
++    println!("unimplemented: {:?}", runtime.unimplemented);
++    let log = &runtime.machine.sys.text.log;
++    println!("text lines ({}):", log.len());
++    for line in log.iter().take(8) {
++        println!("  {line}");
++    }
++    Ok(())
++}
+diff --git a/crates/reallive/src/graphics.rs b/crates/reallive/src/graphics.rs
+index 8c9c76a..f68404f 100644
+--- a/crates/reallive/src/graphics.rs
++++ b/crates/reallive/src/graphics.rs
+@@ -859,7 +859,9 @@ impl Graphics {
+                         width,
+                         height,
+                         rgba,
+-                    }));
++                            left: 0,
++                            top: 0,
++                        }));
+                 }
+             }
+         }
+diff --git a/crates/reallive/src/image.rs b/crates/reallive/src/image.rs
+index 40f6375..e1e2269 100644
+--- a/crates/reallive/src/image.rs
++++ b/crates/reallive/src/image.rs
+@@ -69,7 +69,9 @@ impl Image {
+                 width,
+                 height,
+                 rgba: vec![0; (width.max(0) * height.max(0) * 4) as usize],
+-            },
++                    left: 0,
++                    top: 0,
++                },
+             regions: vec![Region::full(width, height)],
+             has_alpha: false,
+         }
+@@ -313,7 +315,9 @@ fn decode_pdt(bytes: &[u8]) -> Result<Image> {
+             width,
+             height,
+             rgba,
+-        },
++                left: 0,
++                top: 0,
++            },
+         regions: vec![Region::full(width, height)],
+         has_alpha: pdt.has_mask,
+     })
+@@ -330,7 +334,9 @@ fn decode_common(bytes: &[u8]) -> Result<Image> {
+             width,
+             height,
+             rgba: rgba.into_raw(),
+-        },
++                left: 0,
++                top: 0,
++            },
+         regions: vec![Region::full(width, height)],
+         has_alpha,
+     })
+diff --git a/crates/reallive/src/lib.rs b/crates/reallive/src/lib.rs
+index bae2ed7..fe4db91 100644
+--- a/crates/reallive/src/lib.rs
++++ b/crates/reallive/src/lib.rs
+@@ -1,5 +1,8 @@
+ //! A RealLive engine.
+ 
++pub mod air;
++pub mod air_assets;
++pub mod air_pak;
+ pub mod archive;
+ pub mod backlog;
+ pub mod bytecode;
+diff --git a/crates/reallive/src/machine.rs b/crates/reallive/src/machine.rs
+index 7d2cef7..a009a2d 100644
+--- a/crates/reallive/src/machine.rs
++++ b/crates/reallive/src/machine.rs
+@@ -273,6 +273,38 @@ impl Machine {
+             .expect("the call stack is never empty while running")
+     }
+ 
++    /// A machine whose presentation layer is driven by another front end
++    /// (the AIR record runner). Its RealLive call stack stays empty; the
++    /// owner keeps its own instruction pointer.
++    pub fn new_air(gameexe: Rc<Gameexe>, sys: System) -> Self {
++        let archive = Rc::new(crate::archive::Archive::empty(gameexe.clone()));
++        Self {
++            archive,
++            gameexe,
++            memory: Memory::new(),
++            stack: Vec::new(),
++            long_ops: Vec::new(),
++            store: 0,
++            halted: false,
++            line: 0,
++            sys,
++            diagnostics: Diagnostics::default(),
++            savepoint_stack: Vec::new(),
++            mark_savepoints: false,
++            yield_frame: false,
++            halt_on_error: false,
++            interrupt: None,
++            in_interrupt: false,
++            interrupt_suspended: false,
++            saved_in_memory: Default::default(),
++            latest_save: -1,
++            previous_selection: None,
++            selpoint_auto: true,
++            just_loaded: false,
++            dlls: crate::dll::Dlls::default(),
++        }
++    }
++
+     /// `CallDLL(slot, args...)`.
+     pub fn call_dll(&mut self, slot: i32, args: [i32; 5]) -> Result<i32> {
+         let frame = self
+diff --git a/crates/reallive/src/object.rs b/crates/reallive/src/object.rs
+index e92292c..fc9b7e6 100644
+--- a/crates/reallive/src/object.rs
++++ b/crates/reallive/src/object.rs
+@@ -1354,6 +1354,8 @@ pub fn render_text_object(
+         width: width.max(1),
+         height: height.max(1),
+         rgba: vec![0; (width.max(1) * height.max(1) * 4) as usize],
++        left: 0,
++        top: 0,
+     };
+     let colour_of = |index: usize| colours.get(index).copied().unwrap_or([255, 255, 255]);
+     for item in &placed {
+diff --git a/crates/reallive/src/save.rs b/crates/reallive/src/save.rs
+index 6059668..d76111c 100644
+--- a/crates/reallive/src/save.rs
++++ b/crates/reallive/src/save.rs
+@@ -179,7 +179,9 @@ pub fn slot_thumbnail(machine: &Machine, slot: i32) -> Option<crate::surface::Su
+         width,
+         height,
+         rgba,
+-    })
++            left: 0,
++            top: 0,
++        })
+ }
+ 
+ /// What RealLiveMax keeps with a save besides the game: three comments,
+diff --git a/crates/reallive/src/select.rs b/crates/reallive/src/select.rs
+index cc3d3a4..ddcb84b 100644
+--- a/crates/reallive/src/select.rs
++++ b/crates/reallive/src/select.rs
+@@ -211,7 +211,7 @@ enum Step {
+     Menu,
+ }
+ 
+-fn lay_out_in_window(sys: &mut System, window: usize, choices: Vec<Choice>) -> Vec<Item> {
++pub fn lay_out_in_window(sys: &mut System, window: usize, choices: Vec<Choice>) -> Vec<Item> {
+     let config = sys.text.windows[window].clone();
+     let line = textout::line_height(&config);
+     let cell = config.moji_size + config.moji_rep.0;
+@@ -348,7 +348,7 @@ pub struct SelectOp {
+ }
+ 
+ impl SelectOp {
+-    fn new(
++    pub fn new(
+         machine: &mut Machine,
+         layout: Layout,
+         items: Vec<Item>,
+diff --git a/crates/reallive/src/sound.rs b/crates/reallive/src/sound.rs
+index d1b9ce8..e2cc104 100644
+--- a/crates/reallive/src/sound.rs
++++ b/crates/reallive/src/sound.rs
+@@ -157,7 +157,8 @@ pub fn decode_nwa(bytes: Vec<u8>) -> Result<Pcm> {
+ }
+ 
+ pub fn decode_ogg(bytes: &[u8]) -> Result<Pcm> {
+-    let pcm = siglus_assets::vorbis::decode_ogg_vorbis_bytes(bytes)?;
++    let pcm = siglus_assets::vorbis::decode_ogg_vorbis_bytes(bytes)
++        .or_else(|_| siglus_assets::vorbis::decode_ogg_vorbis_air(bytes))?;
+     Ok(Pcm {
+         rate: pcm.sample_rate,
+         channels: pcm.channels,
+@@ -602,6 +603,26 @@ impl Sound {
+         Ok(pcm)
+     }
+ 
++    /// Plays already decoded AIR audio without placing it in the RealLive
++    /// resource tree. AIR archives are addressed by numeric ids.
++    pub fn air_bgm_play(&mut self, pcm: &Pcm, looped: bool, now: u64) -> Result<()> {
++        Self::stop(self.bgm.take(), 0);
++        self.queued_bgm = None;
++        self.bgm_name = "air".to_owned();
++        self.bgm_looped = looped;
++        let volume = 0.5;
++        self.bgm = Some(self.start(pcm, looped, volume, 0, now));
++        Ok(())
++    }
++
++    pub fn air_wav_play(&mut self, pcm: &Pcm, channel: usize, looped: bool, now: u64) -> Result<()> {
++        let channel = channel.min(WAV_CHANNELS - 1);
++        Self::stop(self.wav[channel].take(), 0);
++        self.wav[channel] = Some(self.start(pcm, looped, 0.5, 0, now));
++        self.wav_names[channel] = ("air".to_owned(), looped);
++        Ok(())
++    }
++
+     #[allow(unused_variables)]
+     fn start(&mut self, pcm: &Pcm, looped: bool, volume: f64, fade_in: u64, now: u64) -> Voice {
+         #[cfg(not(target_os = "horizon"))]
+diff --git a/crates/reallive/src/surface.rs b/crates/reallive/src/surface.rs
+index 5bb1b5f..394fefc 100644
+--- a/crates/reallive/src/surface.rs
++++ b/crates/reallive/src/surface.rs
+@@ -116,6 +116,9 @@ pub struct Surface {
+     pub width: i32,
+     pub height: i32,
+     pub rgba: Vec<u8>,
++    /// Drawing offset carried by CZ images (AIR); zero for plain surfaces.
++    pub left: i32,
++    pub top: i32,
+ }
+ 
+ impl std::fmt::Debug for Surface {
+@@ -140,6 +143,8 @@ impl Surface {
+             width,
+             height,
+             rgba,
++            left: 0,
++            top: 0,
+         }
+     }
+ 
+diff --git a/crates/siglus_assets/Cargo.toml b/crates/siglus_assets/Cargo.toml
+index 5214055..c3916ec 100644
+--- a/crates/siglus_assets/Cargo.toml
++++ b/crates/siglus_assets/Cargo.toml
+@@ -17,6 +17,7 @@ hex = "0.4"
+ flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ image.workspace = true
+ lewton = { version = "0.10", default-features = true }
++symphonia = { version = "0.5.5", default-features = false, features = ["vorbis", "ogg"] }
+ na_mpeg2_decoder = { path = "../na_mpeg2_decoder" }
+ 
+ [lints]
+diff --git a/crates/siglus_assets/src/vorbis.rs b/crates/siglus_assets/src/vorbis.rs
+index b852f74..7972546 100644
+--- a/crates/siglus_assets/src/vorbis.rs
++++ b/crates/siglus_assets/src/vorbis.rs
+@@ -71,6 +71,41 @@ pub fn decode_ogg_vorbis_bytes(data: &[u8]) -> Result<Pcm16> {
+     decode_ogg_vorbis_reader(std::io::Cursor::new(data))
+ }
+ 
++/// AIR's bundled Vorbis streams have a valid Ogg container but no granule
++/// positions on every page. Lewton treats missing positions as a header
++/// error; symphonia decodes the same bitstream sequentially.
++pub fn decode_ogg_vorbis_air(data: &[u8]) -> Result<Pcm16> {
++    use symphonia::core::codecs::DecoderOptions;
++    use symphonia::core::formats::FormatOptions;
++    use symphonia::core::io::MediaSourceStream;
++    use symphonia::core::meta::MetadataOptions;
++    use symphonia::core::probe::Hint;
++    let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(data.to_vec())), Default::default());
++    let probed = symphonia::default::get_probe()
++        .format(&Hint::new(), source, &FormatOptions::default(), &MetadataOptions::default())
++        .map_err(|e| anyhow!("AIR Ogg probe: {e}"))?;
++    let mut format = probed.format;
++    let track = format.default_track().ok_or_else(|| anyhow!("AIR Ogg has no audio track"))?;
++    let track_id = track.id;
++    let params = track.codec_params.clone();
++    let mut decoder = symphonia::default::get_codecs().make(&params, &DecoderOptions::default())
++        .map_err(|e| anyhow!("AIR Vorbis decoder: {e}"))?;
++    let mut channels = 0u16;
++    let mut sample_rate = 0u32;
++    let mut samples = Vec::new();
++    while let Ok(packet) = format.next_packet() {
++        if packet.track_id() != track_id { continue; }
++        let decoded = decoder.decode(&packet).map_err(|e| anyhow!("AIR Vorbis decode: {e}"))?;
++        let spec = decoded.spec();
++        channels = spec.channels.count() as u16;
++        sample_rate = spec.rate;
++        let mut buf = symphonia::core::audio::SampleBuffer::<i16>::new(decoded.capacity() as u64, *spec);
++        buf.copy_interleaved_ref(decoded);
++        samples.extend_from_slice(buf.samples());
++    }
++    Ok(Pcm16 { channels, sample_rate, samples })
++}
++
+ /// Encode PCM16 into a minimal RIFF/WAVE (PCM) buffer.
+ ///
+ /// This is intended as a convenience for exporting assets.

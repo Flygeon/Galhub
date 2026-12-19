@@ -3,9 +3,9 @@
 [Galhub README](../README.md) · [Build workflow](../.github/workflows/native-candidate.yml) · [Device acceptance checklist](DEVICE_ACCEPTANCE.md)
 
 The current iOS build downloads the pinned public `siglus_rs` source, installs
-verified Noto fonts, applies the Rewrite+ Chinese adaptation, and packages the
-Galhub iPhone app. It uses synthetic test folders and needs neither game data
-nor signing credentials. AIR is not part of this build.
+verified Noto fonts, applies the Rewrite+ Chinese adaptation and the native AIR
+runtime patch, and packages the Galhub iPhone app. It uses synthetic test
+folders and needs neither game data nor signing credentials.
 
 ## GitHub Actions
 
@@ -49,12 +49,16 @@ added to the workflow.
   digest, and universal XcodeGen 2.48.0 archive digest.
 - `fetch_engine.py` verifies the pinned source and omits the upstream fallback
   font whose redistribution terms are not included with this project.
-- `config/ios-chinese.lock.json` pins the Rewrite+ patch and Noto font digests.
-  `apply_ios.py` verifies and applies that patch.
+- `config/ios-chinese.lock.json` pins the Rewrite+ patch, AIR engine patch and
+  Noto font digests. `apply_ios.py` verifies and applies both patches.
+- `patches/air-reallive.patch` adds AIR engine detection, the record-script
+  runtime, CZ0/CZ1/CZ3/CZ4 decoding, Ogg audio and the shared framebuffer
+  player integration.
 - iOS host tests cover resource selection, translated image loading, Chinese
   glyphs, Rewrite+ library migration, save snapshots, and touch scheduling.
 - `artifact-inspection.json` checks the ARM64 executable, app version and
-  display name, embedded fonts, and the absence of game archives.
+  display name, embedded fonts, the linked AIR engine marker, and the absence
+  of game archives.
 - `result.json` records only stages that actually ran. Device functionality,
   performance, signature verification, and release approval remain separate.
 
@@ -62,7 +66,7 @@ added to the workflow.
 
 | Target | Artifact | Scope |
 | --- | --- | --- |
-| `ios` | `Galhub-ios-arm64-unsigned.ipa` | Galhub Rewrite+ launcher, iPhoneOS ARM64, unsigned |
+| `ios` | `Galhub-ios-arm64-unsigned.ipa` | Galhub Rewrite+ and AIR launcher, iPhoneOS ARM64, unsigned |
 | `macos` | `RewritePLUS-engine-macos-arm64-unsigned.app.zip` | upstream engine probe |
 | `android` | `RewritePLUS-engine-android-arm64-unsigned.apk` | upstream engine probe, unsigned |
 

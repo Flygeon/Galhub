@@ -11,6 +11,7 @@ from pathlib import Path
 PROJECT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((PROJECT / 'config/ios-chinese.lock.json').read_text(encoding='utf-8'))
 PATCH = PROJECT / 'patches/ios-chinese-resources.patch'
+AIR_PATCH = PROJECT / 'patches/air-reallive.patch'
 
 
 def apply(source: Path, local_fonts: Path | None, fonts_only: bool = False):
@@ -20,9 +21,12 @@ def apply(source: Path, local_fonts: Path | None, fonts_only: bool = False):
         raise ValueError('Adapter requires the pinned upstream revision')
     if hashlib.sha256(PATCH.read_bytes()).hexdigest() != LOCK['patch_sha256']:
         raise ValueError('Adapter SHA-256 mismatch')
+    if hashlib.sha256(AIR_PATCH.read_bytes()).hexdigest() != LOCK['air_patch_sha256']:
+        raise ValueError('AIR adapter SHA-256 mismatch')
     git = ['git', '-c', 'core.autocrlf=false', 'apply', '--whitespace=error']
     if not fonts_only:
         subprocess.run([*git, '--check', str(PATCH)], cwd=source, check=True)
+        subprocess.run([*git, '--check', str(AIR_PATCH)], cwd=source, check=True)
     files = {}
     for rel, expected in LOCK['files'].items():
         if fonts_only and rel.endswith('NotoSansCJKsc-Regular.otf'):
@@ -50,6 +54,7 @@ def apply(source: Path, local_fonts: Path | None, fonts_only: bool = False):
     if fonts_only:
         return
     subprocess.run([*git, str(PATCH)], cwd=source, check=True)
+    subprocess.run([*git, str(AIR_PATCH)], cwd=source, check=True)
     (fonts / 'NotoSansCJKsc-Regular.otf').write_bytes(files['NotoSansCJKsc-Regular.otf'])
     shutil.copyfile(PROJECT / 'config/ios-chinese.lock.json', source / 'IOS_ADAPTER.json')
     print('Applied iOS Chinese adapter', LOCK['patch_sha256'])

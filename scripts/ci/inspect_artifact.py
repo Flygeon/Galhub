@@ -72,7 +72,7 @@ def inspect(target, artifact, output):
         if target == 'ios':
             if (info.get('CFBundleIdentifier') != 'org.galport.rewriteplus.candidate'
                     or info.get('CFBundleDisplayName') != 'Galhub'
-                    or info.get('CFBundleShortVersionString') != '1.3' or info.get('CFBundleVersion') != '6'
+                    or info.get('CFBundleShortVersionString') != '1.4' or info.get('CFBundleVersion') != '7'
                     or not info.get('UIFileSharingEnabled') or not info.get('LSSupportsOpeningDocumentsInPlace')):
                 raise ValueError('Unexpected iOS package identity or document sharing settings')
             fonts = Path('crates/siglus_scene_vm/assets/fonts')
@@ -80,9 +80,12 @@ def inspect(target, artifact, output):
             for face in ['NotoSansCJKsc-Regular.otf', 'default.ttf']:
                 if (fonts / face).read_bytes() not in executable:
                     raise ValueError('Missing embedded font: ' + face)
+            if b'GALHUB_AIR_REALLIVE_20261219' not in executable:
+                raise ValueError('AIR engine bridge was not linked into the app')
             if (prefix / 'Noto-OFL.txt').read_bytes() != Path('Noto-OFL.txt').read_bytes():
                 raise ValueError('Unexpected font license')
             report.update(embedded_simplified_chinese_font=True, embedded_noto_jp=True,
+                          air_engine_linked=True,
                           version=info['CFBundleShortVersionString'], build=info['CFBundleVersion'],
                           platform='iPhoneOS')
         report['binaries'] = [inspect_macho(binary)]

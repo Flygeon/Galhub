@@ -18,6 +18,7 @@ FILES = [
     '.gitattributes',
     'config/ios-chinese.lock.json',
     'patches/ios-chinese-resources.patch',
+    'patches/air-reallive.patch',
     'scripts/ci/apply_ios.py',
     'scripts/ci/check_resources.rs',
     'scripts/ci/test_ios_library.py',

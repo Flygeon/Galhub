@@ -6,8 +6,8 @@
   },
   {
     "path": "README.md",
-    "bytes": 3085,
-    "sha256": "d04e9564cbf1e61afe9f08dfc99743681d9e965f1231311927e3e24f13642fd5"
+    "bytes": 3594,
+    "sha256": "01d14021d377ef3eafa1e71cd4894adff67e1739e9261dc694293d94e3d0397b"
   },
   {
     "path": "LICENSE",
@@ -46,8 +46,8 @@
   },
   {
     "path": "config/ios-chinese.lock.json",
-    "bytes": 555,
-    "sha256": "f0d939a47fd7101f27bdebb2ceb158494e28952c788eeb5a037667216c1d593f"
+    "bytes": 645,
+    "sha256": "c5bb0d75c3631ad5b4d58801679b9b6d252a10d1683593466e22a77f1c83a5d1"
   },
   {
     "path": "patches/ios-chinese-resources.patch",
@@ -55,9 +55,14 @@
     "sha256": "6bbaac3686c2ab6d7b002191f0056d37ce3bf488ccfed8cba227c5ffcc159939"
   },
   {
+    "path": "patches/air-reallive.patch",
+    "bytes": 98044,
+    "sha256": "79f261f1613473db6b393db9bab8c11e8066e6be82f093249aeac45bb834d9ac"
+  },
+  {
     "path": "scripts/ci/apply_ios.py",
-    "bytes": 2909,
-    "sha256": "674147af86d567ab776a67d08c2cb262966a440d9c027d5245b51aef799ebf9e"
+    "bytes": 3253,
+    "sha256": "a293bb2da6134f34d7fe46a0606f30c1b36e91a26a81246ce4946b0f900bb442"
   },
   {
     "path": "scripts/ci/check_resources.rs",
@@ -81,18 +86,18 @@
   },
   {
     "path": "docs/CANDIDATE_NOTICE.txt",
-    "bytes": 851,
-    "sha256": "e7824fe3bf60398a5d6d6a3bf3f1e51b359470200e0fdec7771dcec9039d8a1e"
+    "bytes": 884,
+    "sha256": "f6b3cd36eea4dcdb04873f9cffc3cddee3d70240801db45422789174489de4f2"
   },
   {
     "path": "docs/CI_BUILD.md",
-    "bytes": 3656,
-    "sha256": "75122bea60ad8adf32169ec0d2b7e934e5a35704cb682e9a0d571d0e09a932cc"
+    "bytes": 3890,
+    "sha256": "00c9a24a8537b1dfc49c3706da202057bf8b3c551f41e9803177ab695517093f"
   },
   {
     "path": "docs/DEVICE_ACCEPTANCE.md",
-    "bytes": 2971,
-    "sha256": "ab97f1db93576f4f41fa10fa16ecc94acf0fb632cb36c1d776bcc49d639fcea2"
+    "bytes": 3358,
+    "sha256": "4a295cf9f5fd4fd75d2cc0734d9b8fa2395ff43b8136afefa03c05259eb21e3c"
   },
   {
     "path": "scripts/ci/fetch_engine.py",
@@ -111,22 +116,22 @@
   },
   {
     "path": "scripts/ci/build.sh",
-    "bytes": 8466,
-    "sha256": "4c0f5842393431ea0b32774c905d496247d82d5f3773acbdd4197091a3abbbab"
+    "bytes": 8688,
+    "sha256": "e3f507b521f41ec30ba0d57c2f385703365a8f6fe89d5c2afff74a5288356eba"
   },
   {
     "path": "scripts/ci/inspect_artifact.py",
-    "bytes": 7045,
-    "sha256": "bad06305ad22a9e91bd24eb4103cb6dfe863563b3664b1a9db745d9aef527f4d"
+    "bytes": 7243,
+    "sha256": "c9f50c732edc76422bb9a30da2874152c7f76fb53bb710daf66ff6d75438f91b"
   },
   {
     "path": "scripts/ci/record_result.py",
-    "bytes": 3352,
-    "sha256": "f60f8e8863fdd0c88175d9b3f7e978c3eb9b2f949efaeee83f35537719dfb086"
+    "bytes": 3396,
+    "sha256": "732976f0957de0a0451253467bc5d7738c4f9e662c76fa92804dc034df75cd1f"
   },
   {
     "path": "scripts/ci/prepare_upload.py",
-    "bytes": 2294,
-    "sha256": "13eb0f026e0e620c74b960ceb1353bff8c057b8bc0f05a31b41693046ab939c2"
+    "bytes": 2328,
+    "sha256": "a8a50c25bf4cb6d47b08a3222d9342736aecce0e2cce22905247e6b9a72e54e3"
   }
 ]

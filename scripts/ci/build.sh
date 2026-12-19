@@ -57,7 +57,10 @@ case "$target" in
         "$project/scripts/ci/test_ios_touch.swift" > "$source/ci-touch.swift"
       xcrun swift "$source/ci-touch.swift"
       CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked -p siglus_scene_vm --lib rewriteplus_ -- --nocapture
+      CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked -p engine-detect --lib
+      CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked -p reallive --lib air_ -- --nocapture
       cp "$project/patches/ios-chinese-resources.patch" "$out/"
+      cp "$project/patches/air-reallive.patch" "$out/"
       cp IOS_ADAPTER.json "$out/"
     fi
     touch "$out/host-tests.ok"
@@ -86,8 +89,8 @@ case "$target" in
       touch "$out/compile-link.ok"
       touch "$out/inspection.started"
       /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Galhub' "$app/Info.plist"
-      /usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 1.3' "$app/Info.plist"
-      /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 6' "$app/Info.plist"
+      /usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 1.4' "$app/Info.plist"
+      /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 7' "$app/Info.plist"
       cp Noto-OFL.txt "$app/"
       cp LICENSE-MPL-2.0 "$app/Siglus-MPL-2.0.txt"
       python3 "$project/scripts/ci/inspect_artifact.py" ios "$app" "$out"

@@ -1,7 +1,7 @@
 # Galhub for iOS
 
-Galhub is an iPhone game library for **Rewrite+**, using the `siglus_rs` engine
-with Simplified Chinese and Japanese resource selection. Bring your own
+Galhub is an iPhone game library for **Rewrite+** and **AIR**, using the
+`siglus_rs` engine and a native `reallive` AIR record runner. Bring your own
 complete game files. The repository does not include commercial game data,
 translations, saves, or signing certificates.
 
@@ -9,13 +9,14 @@ translations, saves, or signing certificates.
 
 ## Current status
 
-The verified iOS path is Rewrite+. The earlier `air_native` scaffold was
-withdrawn because it did not preserve the original AIR engine behavior. Galhub
-does not currently ship an AIR player and does not claim AIR support. AIR will
-be added only after a faithful native route for the supplied `AIR.exe` passes
-the GalPort-style evidence gates.
+Rewrite+ remains the device-verified iOS path. AIR is now built into the same
+IPA through the native `reallive` runtime: it decodes AIR's `SCRIPT.PAK` record
+scripts, CZ0/CZ1/CZ3/CZ4 images, the image/audio banks, dialogue, choices and
+touch input. Its host probe covers the opening through the first choice without
+runtime errors. AIR device acceptance and full release approval remain
+separate `NOT_RUN` gates.
 
-The current public iOS package is Galhub 1.3, build 6. It keeps the existing
+The current public iOS package is Galhub 1.4, build 7. It keeps the existing
 bundle identifier `org.galport.rewriteplus.candidate` for in-place updates.
 
 ## Build and install
@@ -30,7 +31,7 @@ Automated checks cover the rewrapped engine, app compilation and package
 contents. Device functionality, performance, and release approval remain
 separate `NOT_RUN` stages until recorded on a real device.
 
-## Import Rewrite+
+## Import games
 
 Use **Import** to select the folder that directly contains `Gameexe.dat` and
 `Scene.pck`, or copy that folder into:
@@ -58,6 +59,24 @@ Simplified Chinese. Open the card menu to switch between Simplified Chinese
 and the Japanese original. Back up saves before reinstalling or deleting a
 card. Save snapshots are stored under
 `Files → On My iPhone → Galhub → RewritePLUS-Backups`.
+
+For AIR, import or copy the original game folder with this structure:
+
+```text
+AIR原版游戏/
+├── AIR.exe
+└── files/
+    ├── PARAM.PAK
+    ├── SCRIPT.PAK
+    ├── image/
+    ├── music/
+    ├── se/
+    ├── SYSSE.PAK
+    └── voice/
+```
+
+The folder is detected by `AIR.exe` plus `files/SCRIPT.PAK`. AIR audio is read
+directly from the original banks; game data stays outside the app bundle.
 
 ## Source and licenses
 
